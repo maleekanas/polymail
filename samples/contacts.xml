@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<prospects>
+  <prospect lang="es-MX">
+    <email>ana.garcia@ventas.example</email>
+    <firstName>Ana</firstName><lastName>García</lastName>
+    <company>Ventas Globales</company>
+    <address><country>Mexico</country></address>
+    <industry>Retail</industry>
+  </prospect>
+  <prospect lang="Français">
+    <email>jean.dupont@lumiere.example</email>
+    <firstName>Jean</firstName><lastName>Dupont</lastName>
+    <company>Lumière SA</company>
+    <address><country>France</country></address>
+    <industry></industry>
+  </prospect>
+  <prospect lang="de">
+    <email>lena.schmidt@nordwerk.example</email>
+    <firstName>Lena</firstName><lastName>Schmidt</lastName>
+    <company>Nordwerk GmbH</company>
+    <address><country>DE</country></address>
+    <industry>Manufacturing</industry>
+  </prospect>
+  <prospect lang="pt_BR">
+    <email>joao.silva@horizonte.example</email>
+    <firstName>João</firstName><lastName>Silva</lastName>
+    <company>Horizonte Ltda</company>
+    <address><country>Brazil</country></address>
+    <industry>Logistics</industry>
+  </prospect>
+  <prospect lang="Arabic">
+    <email>omar.haddad@najm.example</email>
+    <firstName>Omar</firstName><lastName>Haddad</lastName>
+    <company>Najm Trading</company>
+    <address><country>Saudi Arabia</country></address>
+    <industry>Trading</industry>
+  </prospect>
+  <prospect lang="English">
+    <email>emily.chen@brightpath.example</email>
+    <firstName>Emily</firstName><lastName>Chen</lastName>
+    <company>BrightPath Inc</company>
+    <address><country>USA</country></address>
+    <industry>Software</industry>
+  </prospect>
+  <prospect lang="fr-CA,fr;q=0.9,en;q=0.5">
+    <email>sophie.martin@cobalt.example</email>
+    <firstName>Sophie</firstName><lastName>Martin</lastName>
+    <company>Cobalt Conseil</company>
+    <address><country>Canada</country></address>
+    <industry>Consulting</industry>
+  </prospect>
+  <prospect lang="Italian">
+    <email>marco.rossi@aurora.example</email>
+    <firstName>Marco</firstName><lastName>Rossi</lastName>
+    <company>Aurora Srl</company>
+    <address><country>Italy</country></address>
+    <industry>Food</industry>
+  </prospect>
+  <prospect lang="">
+    <email>yuki.tanaka@sakura.example</email>
+    <firstName>Yuki</firstName><lastName>Tanaka</lastName>
+    <company>Sakura KK</company>
+    <address><country>JP</country></address>
+    <industry>Electronics</industry>
+  </prospect>
+  <prospect lang="">
+    <email>pierre.leroy@atelier.example</email>
+    <firstName>Pierre</firstName><lastName>Leroy</lastName>
+    <company>Atelier Leroy</company>
+    <address><country>France</country></address>
+    <industry>Design</industry>
+  </prospect>
+  <prospect lang="spa">
+    <email>Carlos Ruiz &lt;carlos.ruiz@andes.example&gt;</email>
+    <firstName>Carlos</firstName><lastName>Ruiz</lastName>
+    <company>Andes Corp</company>
+    <address><country>Chile</country></address>
+    <industry>Mining</industry>
+  </prospect>
+  <prospect lang="en">
+    <email>not-an-email</email>
+    <firstName>Bad</firstName><lastName>Address</lastName>
+    <company>Nowhere</company>
+    <address><country></country></address>
+    <industry></industry>
+  </prospect>
+  <prospect lang="fr">
+    <email></email>
+    <firstName>No</firstName><lastName>Address</lastName>
+    <company>Nowhere</company>
+    <address><country></country></address>
+    <industry></industry>
+  </prospect>
+  <prospect lang="fr">
+    <email>JEAN.DUPONT@lumiere.example</email>
+    <firstName>Jean</firstName><lastName>Dupont</lastName>
+    <company>Lumière SA</company>
+    <address><country>France</country></address>
+    <industry>Lighting</industry>
+  </prospect>
+  <prospect lang="en">
+    <email>unsubscribed.person@old.example</email>
+    <firstName>Former</firstName><lastName>Contact</lastName>
+    <company>Old Co</company>
+    <address><country>UK</country></address>
+    <industry></industry>
+  </prospect>
+</prospects>

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>polymail</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">✉</span> polymail <span class="tag">multilingual bulk email</span></div>
+    <div class="who" id="who" hidden>
+      <span id="sender-line"></span>
+      <button type="button" class="link" id="logout">Sign out</button>
+    </div>
+  </header>
+
+  <!-- Sign in -->
+  <section id="login-view" class="login" hidden>
+    <form id="login-form" class="card narrow">
+      <h1>Sign in</h1>
+      <p class="muted" id="login-hint">Enter the password set in <code>APP_PASSWORD</code>.</p>
+      <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Sign in</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+  </section>
+
+  <main id="app-view" hidden>
+    <div id="problems" class="notice" hidden></div>
+
+    <!-- 1. Contacts -->
+    <section class="card" id="step-contacts">
+      <h2><span class="num">1</span> Contacts</h2>
+      <p class="muted">CSV, TSV, TXT, XLS, XLSX, XLSM, ODS, XML, JSON, JSONL or VCF. Several files are merged and duplicates removed.
+        Each request can carry up to <span id="max-upload">4</span> MB, so split larger lists.</p>
+      <form id="import-form" class="row wrap">
+        <input type="file" id="files" multiple required
+               accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm,.ods,.xml,.json,.jsonl,.ndjson,.vcf">
+        <label class="inline">Sheet <input type="text" id="sheet" placeholder="auto" size="8"></label>
+        <label class="inline"><input type="checkbox" id="guess-domain"> Guess language from email domain (.de, .fr…)</label>
+        <button type="submit" class="primary">Import</button>
+      </form>
+      <p class="error" id="import-error" role="alert"></p>
+      <div id="import-result" hidden>
+        <div class="stats" id="import-stats"></div>
+        <h3>Language plan</h3>
+        <div class="chips" id="plan"></div>
+        <details id="rejected-box"><summary id="rejected-summary"></summary><ul id="rejected"></ul></details>
+        <details><summary>Column mapping</summary><div id="columns"></div></details>
+        <div class="row">
+          <label class="inline">Show <select id="lang-filter"><option value="">all languages</option></select></label>
+          <span class="muted" id="table-note"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="contacts-table">
+            <thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Given</th><th>Country</th><th>Sends in</th><th>Why</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Template -->
+    <section class="card" id="step-template">
+      <h2><span class="num">2</span> Template</h2>
+      <p class="muted">One design, one block of text per language. Changes are kept in this browser.
+        Use <code>{{ first_name }}</code>, <code>{{ company }}</code> or any column from your file.</p>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" class="tab active" data-file="yaml">template.yaml</button>
+        <button type="button" role="tab" class="tab" data-file="html">layout.html.j2</button>
+        <button type="button" role="tab" class="tab" data-file="text">layout.txt.j2</button>
+      </div>
+      <textarea id="editor" spellcheck="false" aria-label="Template file"></textarea>
+      <div class="row">
+        <button type="button" id="check-template">Check template</button>
+        <button type="button" id="reset-template" class="ghost">Reset to built-in template</button>
+        <span id="template-status" class="muted"></span>
+      </div>
+      <ul id="template-problems" class="problems"></ul>
+    </section>
+
+    <!-- 3. Preview and test -->
+    <section class="card" id="step-preview">
+      <h2><span class="num">3</span> Preview and test</h2>
+      <div class="row wrap">
+        <label class="inline">Language <select id="preview-lang"><option value="">as chosen for the contact</option></select></label>
+        <label class="inline">Contact <select id="preview-contact"><option value="">Sample (Jane Doe)</option></select></label>
+        <button type="button" id="preview-btn" class="primary">Preview</button>
+      </div>
+      <p class="error" id="preview-error" role="alert"></p>
+      <div id="preview-out" hidden>
+        <dl class="headers" id="preview-headers"></dl>
+        <div class="tabs">
+          <button type="button" class="tab active" data-view="html">HTML</button>
+          <button type="button" class="tab" data-view="text">Plain text</button>
+        </div>
+        <iframe id="preview-frame" sandbox title="Email preview"></iframe>
+        <pre id="preview-text" hidden></pre>
+      </div>
+      <form id="test-form" class="row wrap">
+        <label class="inline">Send a test to <input type="email" id="test-to" placeholder="you@example.com" required></label>
+        <button type="submit">Send test</button>
+        <span id="test-status" class="muted"></span>
+      </form>
+    </section>
+
+    <!-- 4. Send -->
+    <section class="card" id="step-send">
+      <h2><span class="num">4</span> Send</h2>
+      <div class="grid2">
+        <div>
+          <label>Campaign name
+            <input type="text" id="campaign" maxlength="100" required>
+          </label>
+          <p class="muted small">Addresses already sent in this campaign are skipped, so you can stop and continue later.</p>
+          <label class="inline"><input type="checkbox" id="dry-run" checked> Dry run (build every email, send nothing)</label>
+          <p class="muted small" id="rate-line"></p>
+        </div>
+        <div>
+          <label>Do not email (unsubscribed, bounced), one address per line
+            <textarea id="suppression" rows="5" spellcheck="false" placeholder="former.client@example.com"></textarea>
+          </label>
+          <button type="button" id="load-unsubscribed" class="ghost small-btn" hidden>Add unsubscribes from the database</button>
+        </div>
+      </div>
+      <div class="row">
+        <button type="button" id="start" class="primary">Start</button>
+        <button type="button" id="pause" hidden>Pause</button>
+        <span id="send-status" class="muted"></span>
+      </div>
+      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+      <div class="stats" id="send-stats"></div>
+      <p class="error" id="send-error" role="alert"></p>
+      <div class="row wrap">
+        <button type="button" id="download-log" class="ghost">Download log (CSV)</button>
+        <label class="ghost file-btn">Load a previous log<input type="file" id="upload-log" accept=".csv" hidden></label>
+        <button type="button" id="clear-log" class="ghost danger">Forget this campaign's progress</button>
+      </div>
+      <div class="table-wrap short">
+        <table id="log-table">
+          <thead><tr><th>Time</th><th>Email</th><th>Language</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot muted">polymail · emails go out through your own SMTP server · follow the anti-spam law where you send (CAN-SPAM, GDPR, CASL)</footer>
+</body>
+</html>

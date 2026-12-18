@@ -1,0 +1,541 @@
+"""Send one rendered email per contact, safely and resumably.
+
+* Dry run writes every message as an .eml file you can open in a mail client.
+* Each result is appended to a CSV log right away, so a stopped run (Ctrl+C,
+  crash, lost connection) picks up where it left off: addresses already marked
+  ``sent`` for the same campaign are skipped.
+* Addresses on the suppression list (unsubscribed, bounced) are never emailed.
+* Sending is throttled to ``rate_per_minute``. Temporary failures (4xx, dropped
+  connection) are retried with back-off; permanent ones (5xx) are logged and
+  skipped. A rejected login or sender address stops the run.
+* Every message has List-Unsubscribe headers and a plain-text part.
+
+The command line uses :func:`run_campaign`. The web version calls
+:func:`prepare_message` and :func:`deliver` itself, one small batch per request.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import hmac
+import os
+import re
+import smtplib
+import ssl
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+from urllib.parse import quote
+
+import yaml
+
+from polymail.importers import Contact, load_email_set
+from polymail.language import LanguageChoice
+from polymail.render import EmailTemplate, RenderedEmail, TemplateError
+
+LOG_FIELDS = ["timestamp", "campaign", "email", "language", "language_reason", "status",
+              "attempts", "message_id", "error", "source"]
+
+
+class ConfigError(Exception):
+    pass
+
+
+class FatalSendError(Exception):
+    """Stops the whole run: bad login, sender refused, server unreachable."""
+
+    def __init__(self, message: str, attempts: int | None = None):
+        super().__init__(message)
+        self.attempts = attempts  # set when a recipient's own attempt caused the stop
+
+
+# --------------------------------------------------------------------------- settings
+@dataclass
+class SmtpSettings:
+    host: str = "localhost"
+    port: int = 587
+    security: str = "starttls"  # starttls | ssl | none
+    username: str = ""
+    password: str = ""
+    timeout: float = 30.0
+
+
+@dataclass
+class Settings:
+    smtp: SmtpSettings
+    from_email: str
+    from_name: str = ""
+    reply_to: str = ""
+    campaign_id: str = "campaign"
+    rate_per_minute: float = 30.0
+    max_retries: int = 3
+    unsubscribe_url: str = ""
+    unsubscribe_mailto: str = ""
+    unsubscribe_secret: str = ""
+    suppression_file: str = ""
+    log_file: str = "logs/{campaign}.csv"
+    outbox_dir: str = "outbox/{campaign}"
+    use_email_domain_for_language: bool = False
+    template_vars: dict[str, Any] = field(default_factory=dict)
+
+    def path(self, pattern: str) -> Path:
+        return Path(pattern.replace("{campaign}", _safe_name(self.campaign_id)))
+
+
+def _safe_name(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-") or "campaign"
+
+
+def load_dotenv(path: str | Path = ".env") -> None:
+    """Minimal .env reader: KEY=value lines; real environment variables win."""
+    path = Path(path)
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+
+
+def _expand_env(value: Any) -> Any:
+    if isinstance(value, str):
+        return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), value)
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    return value
+
+
+def _security(value: Any) -> str:
+    security = str(value or "starttls").lower()
+    if security not in {"starttls", "ssl", "none"}:
+        raise ConfigError("SMTP security must be starttls, ssl or none.")
+    return security
+
+
+def load_settings(path: str | Path, campaign_id: str | None = None) -> Settings:
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"Config file {path} not found. Copy config.example.yaml to {path.name} and fill it in.")
+    load_dotenv(path.parent / ".env")
+    raw = _expand_env(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+    smtp_raw = raw.get("smtp") or {}
+    sender = dict(raw.get("sender") or {})
+    campaign = raw.get("campaign") or {}
+
+    password = smtp_raw.get("password") or os.environ.get(smtp_raw.get("password_env") or "SMTP_PASSWORD", "")
+    security = _security(smtp_raw.get("security", "starttls"))
+    smtp = SmtpSettings(
+        host=str(smtp_raw.get("host", "localhost")),
+        port=int(smtp_raw.get("port", 465 if security == "ssl" else 587)),
+        security=security,
+        username=str(smtp_raw.get("username", "") or ""),
+        password=password,
+        timeout=float(smtp_raw.get("timeout", 30)),
+    )
+    from_email = str(sender.pop("from_email", "") or "")
+    if not from_email or "@" not in from_email:
+        raise ConfigError("sender.from_email is required.")
+    from_name = str(sender.pop("from_name", "") or "")
+    reply_to = str(sender.pop("reply_to", "") or "")
+    return Settings(
+        smtp=smtp,
+        from_email=from_email,
+        from_name=from_name,
+        reply_to=reply_to,
+        campaign_id=str(campaign_id or campaign.get("id") or "campaign"),
+        rate_per_minute=float(campaign.get("rate_per_minute", 30)),
+        max_retries=int(campaign.get("max_retries", 3)),
+        unsubscribe_url=str(campaign.get("unsubscribe_url", "") or ""),
+        unsubscribe_mailto=str(campaign.get("unsubscribe_mailto", "") or ""),
+        unsubscribe_secret=os.environ.get(campaign.get("unsubscribe_secret_env") or "UNSUBSCRIBE_SECRET", ""),
+        suppression_file=str(campaign.get("suppression_file", "") or ""),
+        log_file=str(campaign.get("log_file", "logs/{campaign}.csv")),
+        outbox_dir=str(campaign.get("outbox_dir", "outbox/{campaign}")),
+        use_email_domain_for_language=bool(campaign.get("use_email_domain_for_language", False)),
+        template_vars={"from_name": from_name, "from_email": from_email, **sender},
+    )
+
+
+def settings_from_env(env: Mapping[str, str] | None = None, campaign_id: str = "campaign") -> Settings:
+    """Settings from environment variables (the web version: Vercel project settings).
+
+    SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USERNAME, SMTP_PASSWORD, FROM_EMAIL,
+    FROM_NAME, REPLY_TO, RATE_PER_MINUTE, MAX_RETRIES, UNSUBSCRIBE_MAILTO; every
+    SENDER_* variable becomes a template variable (SENDER_PHONE -> sender_phone).
+    """
+    env = os.environ if env is None else env
+    from_email = (env.get("FROM_EMAIL") or "").strip()
+    if not from_email or "@" not in from_email:
+        raise ConfigError("FROM_EMAIL is not set.")
+    security = _security(env.get("SMTP_SECURITY"))
+    try:
+        port = int(env.get("SMTP_PORT") or (465 if security == "ssl" else 587))
+        rate = float(env.get("RATE_PER_MINUTE") or 30)
+        retries = int(env.get("MAX_RETRIES") or 3)
+    except ValueError as exc:
+        raise ConfigError(f"SMTP_PORT, RATE_PER_MINUTE and MAX_RETRIES must be numbers ({exc}).") from exc
+    from_name = (env.get("FROM_NAME") or "").strip()
+    sender_vars = {k[len("SENDER_"):].lower(): v for k, v in env.items() if k.startswith("SENDER_") and v}
+    return Settings(
+        smtp=SmtpSettings(
+            host=(env.get("SMTP_HOST") or "").strip(),
+            port=port,
+            security=security,
+            username=(env.get("SMTP_USERNAME") or "").strip(),
+            password=env.get("SMTP_PASSWORD") or "",
+            timeout=float(env.get("SMTP_TIMEOUT") or 20),
+        ),
+        from_email=from_email,
+        from_name=from_name,
+        reply_to=(env.get("REPLY_TO") or "").strip(),
+        campaign_id=campaign_id,
+        rate_per_minute=rate,
+        max_retries=retries,
+        unsubscribe_mailto=(env.get("UNSUBSCRIBE_MAILTO") or "").strip(),
+        template_vars={"from_name": from_name, "from_email": from_email, **sender_vars},
+    )
+
+
+# --------------------------------------------------------------------------- messages
+def unsubscribe_token(email: str, secret: str) -> str:
+    if not secret:
+        return ""
+    return hmac.new(secret.encode(), email.lower().encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def unsubscribe_link(settings: Settings, email: str, language: str) -> str:
+    if not settings.unsubscribe_url:
+        return f"mailto:{settings.unsubscribe_mailto}?subject=unsubscribe" if settings.unsubscribe_mailto else ""
+    values = {"email": email, "token": unsubscribe_token(email, settings.unsubscribe_secret),
+              "campaign": settings.campaign_id, "lang": language}
+    return re.sub(r"\{(email|token|campaign|lang)\}", lambda m: quote(values[m.group(1)], safe=""),
+                  settings.unsubscribe_url)
+
+
+def build_context(contact: Contact, settings: Settings, language: str) -> dict[str, Any]:
+    return {**settings.template_vars, **contact.template_vars(),
+            "unsubscribe_url": unsubscribe_link(settings, contact.email, language),
+            "campaign_id": settings.campaign_id}
+
+
+def _header_text(value: str) -> str:
+    """No line breaks in header values: a name like "Ana\\r\\nBcc: x" must not add a header."""
+    return re.sub(r"[\r\n\t]+", " ", str(value or "")).strip()
+
+
+def build_message(rendered: RenderedEmail, contact: Contact, settings: Settings, unsubscribe_url: str) -> EmailMessage:
+    msg = EmailMessage()
+    domain = settings.from_email.rsplit("@", 1)[-1]
+    from_name, to_name = _header_text(settings.from_name), _header_text(contact.full_name)
+    msg["From"] = formataddr((from_name, settings.from_email)) if from_name else settings.from_email
+    msg["To"] = formataddr((to_name, contact.email)) if to_name else contact.email
+    if settings.reply_to:
+        msg["Reply-To"] = _header_text(settings.reply_to)
+    msg["Subject"] = rendered.subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
+    unsubscribe = []
+    if settings.unsubscribe_mailto:
+        unsubscribe.append(f"<mailto:{settings.unsubscribe_mailto}?subject=unsubscribe>")
+    if unsubscribe_url.startswith("http"):
+        unsubscribe.append(f"<{unsubscribe_url}>")
+    if unsubscribe:
+        msg["List-Unsubscribe"] = ", ".join(unsubscribe)
+    if unsubscribe_url.startswith("https://"):
+        msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    msg["X-Campaign-ID"] = _header_text(settings.campaign_id)
+    msg.set_content(rendered.text, charset="utf-8")
+    msg.add_alternative(rendered.html, subtype="html", charset="utf-8")
+    # After set_content/add_alternative: they move or drop Content-* headers set earlier.
+    msg["Content-Language"] = rendered.language
+    return msg
+
+
+@dataclass
+class Prepared:
+    choice: LanguageChoice
+    rendered: RenderedEmail
+    message: EmailMessage
+
+
+def prepare_message(contact: Contact, template: EmailTemplate, settings: Settings,
+                    choice: LanguageChoice | None = None) -> Prepared:
+    """Pick the language, render the template and build the message. Raises TemplateError."""
+    choice = choice or template.choose_language(contact.language, contact.country, contact.email)
+    context = build_context(contact, settings, choice.language)
+    rendered = template.render(context, choice)
+    return Prepared(choice, rendered, build_message(rendered, contact, settings, context["unsubscribe_url"]))
+
+
+# --------------------------------------------------------------------------- transports
+class SmtpTransport:
+    """One SMTP connection, reopened when the server drops it."""
+
+    dry_run = False
+
+    def __init__(self, settings: SmtpSettings, smtp_factory: Callable[..., smtplib.SMTP] | None = None):
+        self.settings = settings
+        self._factory = smtp_factory
+        self._conn: smtplib.SMTP | None = None
+
+    def _connect(self) -> smtplib.SMTP:
+        s = self.settings
+        context = ssl.create_default_context()
+        try:
+            if self._factory:
+                conn = self._factory(s.host, s.port, timeout=s.timeout)
+            elif s.security == "ssl":
+                conn = smtplib.SMTP_SSL(s.host, s.port, timeout=s.timeout, context=context)
+            else:
+                conn = smtplib.SMTP(s.host, s.port, timeout=s.timeout)
+            conn.ehlo()
+            if s.security == "starttls":
+                conn.starttls(context=context)
+                conn.ehlo()
+            if s.username:
+                conn.login(s.username, s.password)
+        except smtplib.SMTPAuthenticationError as exc:
+            raise FatalSendError(f"SMTP login refused for {s.username!r}: {exc.smtp_code} {_decode(exc.smtp_error)}") from exc
+        except (OSError, smtplib.SMTPException) as exc:
+            raise FatalSendError(f"Cannot connect to {s.host}:{s.port} ({s.security}): {exc}") from exc
+        return conn
+
+    def send(self, msg: EmailMessage) -> None:
+        if self._conn is None:
+            self._conn = self._connect()
+        try:
+            self._conn.send_message(msg)
+        except smtplib.SMTPServerDisconnected:
+            self._conn = None
+            raise
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.quit()
+            except (OSError, smtplib.SMTPException):
+                pass
+            self._conn = None
+
+
+class OutboxTransport:
+    """Dry run: write each message to an .eml file instead of sending it."""
+
+    dry_run = True
+
+    def __init__(self, folder: str | Path):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.count = 0
+
+    def send(self, msg: EmailMessage) -> None:
+        self.count += 1
+        to = re.sub(r"[^A-Za-z0-9@._-]+", "_", str(msg["To"]).split("<")[-1].rstrip(">"))
+        lang = msg.get("Content-Language", "xx")
+        (self.folder / f"{self.count:05d}_{lang}_{to}.eml").write_bytes(msg.as_bytes())
+
+    def close(self) -> None:
+        pass
+
+
+class NullTransport:
+    """Dry run without files (the web version): messages are built, checked and dropped."""
+
+    dry_run = True
+
+    def send(self, msg: EmailMessage) -> None:
+        msg.as_bytes()  # still fails on anything that could not be sent
+
+    def close(self) -> None:
+        pass
+
+
+# --------------------------------------------------------------------------- log
+def read_sent(path: Path, campaign_id: str) -> set[str]:
+    """Addresses the log already marks as sent for this campaign."""
+    sent: set[str] = set()
+    if path.is_file():
+        with path.open(newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                if row.get("campaign") == campaign_id and row.get("status") == "sent":
+                    sent.add((row.get("email") or "").lower())
+    return sent
+
+
+class SendLog:
+    def __init__(self, path: Path, campaign_id: str):
+        self.path = path
+        self.campaign_id = campaign_id
+        self.sent: set[str] = read_sent(path, campaign_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        is_new = not path.is_file() or path.stat().st_size == 0
+        self._handle = path.open("a", newline="", encoding="utf-8")
+        self._writer = csv.DictWriter(self._handle, fieldnames=LOG_FIELDS)
+        if is_new:
+            self._writer.writeheader()
+            self._handle.flush()
+
+    def write(self, **row: Any) -> None:
+        row.setdefault("timestamp", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        row.setdefault("campaign", self.campaign_id)
+        self._writer.writerow({k: row.get(k, "") for k in LOG_FIELDS})
+        self._handle.flush()
+        if row.get("status") == "sent":
+            self.sent.add(str(row.get("email", "")).lower())
+
+    def close(self) -> None:
+        self._handle.close()
+
+
+# --------------------------------------------------------------------------- run
+def _decode(value: Any) -> str:
+    return value.decode(errors="replace") if isinstance(value, bytes) else str(value)
+
+
+def _classify(exc: BaseException) -> str:
+    """'retry', 'skip' (this recipient only) or 'stop' (the whole run)."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in exc.recipients.values()]
+        return "retry" if codes and all(400 <= c < 500 for c in codes) else "skip"
+    if isinstance(exc, smtplib.SMTPSenderRefused):
+        return "retry" if 400 <= exc.smtp_code < 500 else "stop"
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "stop"
+    if isinstance(exc, smtplib.SMTPResponseException):
+        if exc.smtp_code == 421 or 400 <= exc.smtp_code < 500:
+            return "retry"
+        return "skip"
+    if isinstance(exc, (smtplib.SMTPServerDisconnected, ConnectionError, TimeoutError, OSError)):
+        return "retry"
+    return "skip"
+
+
+def _describe(exc: BaseException) -> str:
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return "; ".join(f"{addr}: {code} {_decode(msg)}" for addr, (code, msg) in exc.recipients.items())
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return f"{exc.smtp_code} {_decode(exc.smtp_error)}"
+    return f"{type(exc).__name__}: {exc}"
+
+
+@dataclass
+class DeliveryResult:
+    status: str  # sent | dry-run | failed
+    attempts: int
+    error: str = ""
+
+
+def deliver(msg: EmailMessage, transport: Any, max_retries: int,
+            sleep: Callable[[float], None] = time.sleep) -> DeliveryResult:
+    """Send one message with retries. Raises FatalSendError when the whole run must stop."""
+    attempts, error = 0, ""
+    while attempts <= max_retries:
+        attempts += 1
+        try:
+            transport.send(msg)
+            return DeliveryResult("dry-run" if transport.dry_run else "sent", attempts)
+        except FatalSendError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - classified below
+            error = _describe(exc)
+            action = _classify(exc)
+            if action == "stop":
+                raise FatalSendError(error, attempts=attempts) from exc
+            if action == "skip" or attempts > max_retries:
+                break
+            sleep(min(2 ** attempts, 60))
+    return DeliveryResult("failed", attempts, error)
+
+
+@dataclass
+class RunSummary:
+    counts: Counter = field(default_factory=Counter)
+    by_language: Counter = field(default_factory=Counter)
+    stopped_reason: str = ""
+    log_file: str = ""
+    outbox: str = ""
+
+
+def run_campaign(
+    contacts: Iterable[Contact],
+    template: EmailTemplate,
+    settings: Settings,
+    transport: SmtpTransport | OutboxTransport,
+    *,
+    limit: int | None = None,
+    only_languages: set[str] | None = None,
+    on_progress: Callable[[int, Contact, str, str], None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> RunSummary:
+    summary = RunSummary(log_file=str(settings.path(settings.log_file)))
+    if getattr(transport, "dry_run", False):
+        summary.outbox = str(getattr(transport, "folder", ""))
+    suppressed = load_email_set(settings.suppression_file)
+    log = SendLog(settings.path(settings.log_file), settings.campaign_id)
+    interval = 60.0 / settings.rate_per_minute if settings.rate_per_minute > 0 else 0.0
+    last_send = None
+    processed = 0
+    wanted = {lang.lower() for lang in only_languages} if only_languages else None
+    try:
+        for contact in contacts:
+            if limit is not None and processed >= limit:
+                break
+            key = contact.email.lower()
+            if key in suppressed:
+                summary.counts["skipped: suppressed"] += 1
+                log.write(email=contact.email, status="skipped-suppressed", source=contact.source)
+                continue
+            if key in log.sent:
+                summary.counts["skipped: sent before"] += 1
+                continue
+            choice = template.choose_language(contact.language, contact.country, contact.email)
+            if wanted and choice.language.lower() not in wanted:
+                continue
+            processed += 1
+            base_row = dict(email=contact.email, language=choice.language, language_reason=choice.reason,
+                            source=contact.source)
+            try:
+                msg = prepare_message(contact, template, settings, choice).message
+            except TemplateError as exc:
+                summary.counts["failed"] += 1
+                log.write(**base_row, status="failed", error=f"template: {exc}")
+                continue
+
+            if not transport.dry_run and last_send is not None and interval:
+                wait = interval - (clock() - last_send)
+                if wait > 0:
+                    sleep(wait)
+
+            try:
+                result = deliver(msg, transport, settings.max_retries, sleep)
+            except FatalSendError as exc:
+                if exc.attempts is not None:
+                    log.write(**base_row, status="failed", attempts=exc.attempts, error=str(exc))
+                raise
+            last_send = clock()
+            summary.counts[result.status] += 1
+            if result.status != "failed":
+                summary.by_language[choice.language] += 1
+            log.write(**base_row, status=result.status, attempts=result.attempts,
+                      message_id=msg["Message-ID"], error=result.error)
+            if on_progress:
+                on_progress(processed, contact, choice.language,
+                            result.status if not result.error else f"{result.status}: {result.error}")
+    except FatalSendError as exc:
+        summary.stopped_reason = str(exc)
+    except KeyboardInterrupt:
+        summary.stopped_reason = "stopped by user (Ctrl+C); run the same command again to continue"
+    finally:
+        log.close()
+        transport.close()
+    return summary

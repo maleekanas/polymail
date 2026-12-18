@@ -1,0 +1,34 @@
+# Copy to config.yaml and fill in. Keep passwords out of this file: put them in .env (see .env.example).
+
+smtp:
+  host: smtp.yourprovider.com     # e.g. smtp.gmail.com, smtp.office365.com, smtp.sendgrid.net, email-smtp.eu-west-1.amazonaws.com
+  port: 587
+  security: starttls              # starttls (port 587) | ssl (port 465) | none (local relay only)
+  username: you@yourcompany.com
+  password_env: SMTP_PASSWORD     # name of the environment variable / .env entry holding the password
+  timeout: 30
+
+sender:
+  from_email: you@yourcompany.com
+  from_name: Your Name
+  reply_to: ""                    # optional
+  # Everything below is also available in the template as {{ name }}:
+  sender_company: Your Company
+  sender_title: Head of Partnerships
+  sender_phone: ""
+  sender_address: "1 Example Street, 75001 Paris, France"   # postal address: required by CAN-SPAM and many EU laws
+  # product_name: Acme Analytics                            # overrides the template's defaults
+  # cta_url: https://yourcompany.com/book-a-call
+
+campaign:
+  id: q1-prospect-intro           # the send log and resume are per campaign id
+  rate_per_minute: 20             # stay under your provider's limit (Gmail ~20/min, Microsoft 365 30/min)
+  max_retries: 3                  # for temporary failures only
+  # {email}, {token}, {campaign} and {lang} are filled in and URL-encoded per contact.
+  # {token} is an HMAC of the address keyed by UNSUBSCRIBE_SECRET, so links cannot be forged for other people.
+  unsubscribe_url: "https://yourcompany.com/unsubscribe?e={email}&t={token}&c={campaign}&lang={lang}"
+  unsubscribe_mailto: unsubscribe@yourcompany.com
+  suppression_file: suppression.txt     # never emailed: one address per line (or any contact file)
+  log_file: logs/{campaign}.csv
+  outbox_dir: outbox/{campaign}         # where --dry-run writes .eml files
+  use_email_domain_for_language: false  # true: a contact with no language and no country at x@firm.de gets German

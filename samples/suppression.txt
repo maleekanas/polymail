@@ -1,0 +1,2 @@
+# unsubscribed or bounced, one per line
+unsubscribed.person@old.example

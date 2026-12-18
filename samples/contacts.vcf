@@ -1,0 +1,54 @@
+BEGIN:VCARD
+VERSION:4.0
+N:García;Ana;;;
+FN:Ana García
+EMAIL;TYPE=work:ana.garcia@ventas.example
+ORG:Ventas Globales
+LANG;PREF=1:es-MX
+ADR;TYPE=work:;;;;;;Mexico
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Dupont;Jean;;;
+FN:Jean Dupont
+EMAIL;TYPE=work:jean.dupont@lumiere.example
+ORG:Lumière SA
+LANG;PREF=1:Français
+ADR;TYPE=work:;;;;;;France
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Schmidt;Lena;;;
+FN:Lena Schmidt
+EMAIL;TYPE=work:lena.schmidt@nordwerk.example
+ORG:Nordwerk GmbH
+LANG;PREF=1:de
+ADR;TYPE=work:;;;;;;DE
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Silva;João;;;
+FN:João Silva
+EMAIL;TYPE=work:joao.silva@horizonte.example
+ORG:Horizonte Ltda
+LANG;PREF=1:pt_BR
+ADR;TYPE=work:;;;;;;Brazil
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Haddad;Omar;;;
+FN:Omar Haddad
+EMAIL;TYPE=work:omar.haddad@najm.example
+ORG:Najm Trading
+LANG;PREF=1:Arabic
+ADR;TYPE=work:;;;;;;Saudi Arabia
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+N:Chen;Emily;;;
+FN:Emily Chen
+EMAIL;TYPE=work:emily.chen@brightpath.example
+ORG:BrightPath Inc
+LANG;PREF=1:English
+ADR;TYPE=work:;;;;;;USA
+END:VCARD

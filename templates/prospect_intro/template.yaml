@@ -1,0 +1,97 @@
+# One template, every language.
+#
+# - Each block under `translations` is one language. Keys are BCP 47 tags: en, fr, es, de, pt-BR, ar, zh-Hant...
+# - Every language uses the same keys. A key missing from a language falls back to the default language.
+# - Strings can use contact columns and config values: {{ first_name }}, {{ company }}, {{ sender_company }}...
+#   Any extra column in your contact file is available too, by its name in lowercase without spaces
+#   ("Industry" -> {{ industry }}).
+# - `body` is split into paragraphs at blank lines.
+# - Have a native speaker review each language before a real campaign.
+
+name: Prospect introduction
+default_language: en
+
+# Values used when neither the contact file nor config.yaml provides them.
+defaults:
+  product_name: Acme Analytics
+  meeting_length: 15
+  cta_url: https://yourcompany.com/book-a-call
+
+translations:
+  en:
+    subject: "A quick idea for {{ company or 'your team' }}"
+    preheader: "{{ meeting_length }} minutes to see if {{ product_name }} is a fit."
+    greeting: "{% if first_name %}Hi {{ first_name }},{% else %}Hello,{% endif %}"
+    body: |
+      I'm {{ from_name }} from {{ sender_company }}. We help teams like {{ company or 'yours' }} cut the time spent on manual reporting with {{ product_name }}.
+
+      Would you be open to a {{ meeting_length }}-minute call next week to see if it is a fit?
+    cta_label: "Book a {{ meeting_length }}-minute call"
+    signoff: "Best regards,"
+    footer_reason: "You are receiving this email because we believe {{ product_name }} may be relevant to your role."
+    unsubscribe_label: "Unsubscribe"
+
+  fr:
+    subject: "Une idée rapide pour {{ company or 'votre équipe' }}"
+    preheader: "{{ meeting_length }} minutes pour voir si {{ product_name }} vous convient."
+    greeting: "{% if first_name %}Bonjour {{ first_name }},{% else %}Bonjour,{% endif %}"
+    body: |
+      Je suis {{ from_name }}, de {{ sender_company }}. Nous aidons des équipes comme {{ company or 'la vôtre' }} à réduire le temps passé sur le reporting manuel grâce à {{ product_name }}.
+
+      Seriez-vous disponible pour un appel de {{ meeting_length }} minutes la semaine prochaine, afin de voir si cela vous convient ?
+    cta_label: "Réserver un appel de {{ meeting_length }} minutes"
+    signoff: "Bien cordialement,"
+    footer_reason: "Vous recevez cet e-mail car nous pensons que {{ product_name }} peut être utile dans votre fonction."
+    unsubscribe_label: "Se désabonner"
+
+  es:
+    subject: "Una idea rápida para {{ company or 'su equipo' }}"
+    preheader: "{{ meeting_length }} minutos para ver si {{ product_name }} encaja con ustedes."
+    greeting: "{% if first_name %}Hola, {{ first_name }}:{% else %}Hola:{% endif %}"
+    body: |
+      Soy {{ from_name }}, de {{ sender_company }}. Ayudamos a empresas como {{ company or 'la suya' }} a reducir el tiempo dedicado a los informes manuales con {{ product_name }}.
+
+      ¿Tendría disponibilidad para una llamada de {{ meeting_length }} minutos la próxima semana y ver si encaja con sus necesidades?
+    cta_label: "Reservar una llamada de {{ meeting_length }} minutos"
+    signoff: "Saludos cordiales,"
+    footer_reason: "Recibe este correo porque creemos que {{ product_name }} puede ser de interés para su puesto."
+    unsubscribe_label: "Darse de baja"
+
+  de:
+    subject: "Eine kurze Idee für {{ company or 'Ihr Team' }}"
+    preheader: "{{ meeting_length }} Minuten, um zu sehen, ob {{ product_name }} passt."
+    greeting: "{% if first_name and last_name %}Guten Tag {{ first_name }} {{ last_name }},{% else %}Guten Tag,{% endif %}"
+    body: |
+      mein Name ist {{ from_name }} von {{ sender_company }}. Mit {{ product_name }} helfen wir Unternehmen wie {{ company or 'Ihrem' }}, den Zeitaufwand für manuelles Reporting deutlich zu senken.
+
+      Hätten Sie nächste Woche Zeit für ein {{ meeting_length }}-minütiges Gespräch, um zu sehen, ob es passt?
+    cta_label: "{{ meeting_length }}-Minuten-Gespräch buchen"
+    signoff: "Mit freundlichen Grüßen"
+    footer_reason: "Sie erhalten diese E-Mail, weil wir glauben, dass {{ product_name }} für Ihre Position relevant sein könnte."
+    unsubscribe_label: "Abmelden"
+
+  pt-BR:
+    subject: "Uma ideia rápida para {{ company or 'sua equipe' }}"
+    preheader: "{{ meeting_length }} minutos para ver se o {{ product_name }} faz sentido para vocês."
+    greeting: "{% if first_name %}Olá, {{ first_name }},{% else %}Olá,{% endif %}"
+    body: |
+      Sou {{ from_name }}, da {{ sender_company }}. Ajudamos empresas como {{ company or 'a sua' }} a reduzir o tempo gasto com relatórios manuais usando o {{ product_name }}.
+
+      Você teria disponibilidade para uma conversa de {{ meeting_length }} minutos na próxima semana, para vermos se faz sentido?
+    cta_label: "Agendar uma conversa de {{ meeting_length }} minutos"
+    signoff: "Atenciosamente,"
+    footer_reason: "Você está recebendo este e-mail porque acreditamos que o {{ product_name }} pode ser relevante para a sua função."
+    unsubscribe_label: "Cancelar inscrição"
+
+  ar:
+    subject: "{% if company %}فكرة سريعة لشركة {{ company }}{% else %}فكرة سريعة لفريقكم{% endif %}"
+    preheader: "{{ meeting_length }} دقيقة لمعرفة ما إذا كان {{ product_name }} مناسبًا لكم."
+    greeting: "{% if first_name %}مرحبًا {{ first_name }}،{% else %}مرحبًا،{% endif %}"
+    body: |
+      أنا {{ from_name }} من {{ sender_company }}. نساعد شركات مثل {{ company or 'شركتكم' }} على تقليل الوقت المستغرق في إعداد التقارير يدويًا باستخدام {{ product_name }}.
+
+      هل لديكم متسع لمكالمة مدتها {{ meeting_length }} دقيقة الأسبوع المقبل لنرى إن كان مناسبًا لكم؟
+    cta_label: "احجز مكالمة مدتها {{ meeting_length }} دقيقة"
+    signoff: "مع خالص التحية،"
+    footer_reason: "تصلك هذه الرسالة لأننا نعتقد أن {{ product_name }} قد يكون مفيدًا في عملك."
+    unsubscribe_label: "إلغاء الاشتراك"

@@ -1,0 +1,16 @@
+{{ t.greeting }}
+
+{{ t.body }}
+
+{% if cta_url %}{{ t.cta_label }}: {{ cta_url }}{% endif %}
+
+{{ t.signoff }}
+{{ from_name }}{% if sender_title %}
+{{ sender_title }}{% endif %}
+{{ sender_company }}{% if sender_phone %}
+{{ sender_phone }}{% endif %}
+
+--
+{{ t.footer_reason }}
+{{ sender_company }}{% if sender_address %} · {{ sender_address }}{% endif %}
+{% if unsubscribe_url %}{{ t.unsubscribe_label }}: {{ unsubscribe_url }}{% endif %}

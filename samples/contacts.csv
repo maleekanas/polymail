@@ -1,0 +1,16 @@
+Email Address,First Name,Last Name,Company,Country,Preferred Language,Industry
+ana.garcia@ventas.example,Ana,García,Ventas Globales,Mexico,es-MX,Retail
+jean.dupont@lumiere.example,Jean,Dupont,Lumière SA,France,Français,
+lena.schmidt@nordwerk.example,Lena,Schmidt,Nordwerk GmbH,DE,de,Manufacturing
+joao.silva@horizonte.example,João,Silva,Horizonte Ltda,Brazil,pt_BR,Logistics
+omar.haddad@najm.example,Omar,Haddad,Najm Trading,Saudi Arabia,Arabic,Trading
+emily.chen@brightpath.example,Emily,Chen,BrightPath Inc,USA,English,Software
+sophie.martin@cobalt.example,Sophie,Martin,Cobalt Conseil,Canada,"fr-CA,fr;q=0.9,en;q=0.5",Consulting
+marco.rossi@aurora.example,Marco,Rossi,Aurora Srl,Italy,Italian,Food
+yuki.tanaka@sakura.example,Yuki,Tanaka,Sakura KK,JP,,Electronics
+pierre.leroy@atelier.example,Pierre,Leroy,Atelier Leroy,France,,Design
+Carlos Ruiz <carlos.ruiz@andes.example>,Carlos,Ruiz,Andes Corp,Chile,spa,Mining
+not-an-email,Bad,Address,Nowhere,,en,
+,No,Address,Nowhere,,fr,
+JEAN.DUPONT@lumiere.example,Jean,Dupont,Lumière SA,France,fr,Lighting
+unsubscribed.person@old.example,Former,Contact,Old Co,UK,en,

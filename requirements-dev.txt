@@ -1,0 +1,5 @@
+# Development: tests and samples/make_samples.py (not installed on Vercel).
+-r requirements.txt
+pandas>=2.2
+odfpy>=1.4
+pytest>=8.0

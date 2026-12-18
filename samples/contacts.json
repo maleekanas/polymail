@@ -1,0 +1,199 @@
+{
+  "prospects": [
+    {
+      "email": "ana.garcia@ventas.example",
+      "firstName": "Ana",
+      "lastName": "García",
+      "company": {
+        "name": "Ventas Globales"
+      },
+      "address": {
+        "country": "Mexico"
+      },
+      "locale": "es-MX",
+      "industry": "Retail"
+    },
+    {
+      "email": "jean.dupont@lumiere.example",
+      "firstName": "Jean",
+      "lastName": "Dupont",
+      "company": {
+        "name": "Lumière SA"
+      },
+      "address": {
+        "country": "France"
+      },
+      "locale": "Français",
+      "industry": ""
+    },
+    {
+      "email": "lena.schmidt@nordwerk.example",
+      "firstName": "Lena",
+      "lastName": "Schmidt",
+      "company": {
+        "name": "Nordwerk GmbH"
+      },
+      "address": {
+        "country": "DE"
+      },
+      "locale": "de",
+      "industry": "Manufacturing"
+    },
+    {
+      "email": "joao.silva@horizonte.example",
+      "firstName": "João",
+      "lastName": "Silva",
+      "company": {
+        "name": "Horizonte Ltda"
+      },
+      "address": {
+        "country": "Brazil"
+      },
+      "locale": "pt_BR",
+      "industry": "Logistics"
+    },
+    {
+      "email": "omar.haddad@najm.example",
+      "firstName": "Omar",
+      "lastName": "Haddad",
+      "company": {
+        "name": "Najm Trading"
+      },
+      "address": {
+        "country": "Saudi Arabia"
+      },
+      "locale": "Arabic",
+      "industry": "Trading"
+    },
+    {
+      "email": "emily.chen@brightpath.example",
+      "firstName": "Emily",
+      "lastName": "Chen",
+      "company": {
+        "name": "BrightPath Inc"
+      },
+      "address": {
+        "country": "USA"
+      },
+      "locale": "English",
+      "industry": "Software"
+    },
+    {
+      "email": "sophie.martin@cobalt.example",
+      "firstName": "Sophie",
+      "lastName": "Martin",
+      "company": {
+        "name": "Cobalt Conseil"
+      },
+      "address": {
+        "country": "Canada"
+      },
+      "locale": "fr-CA,fr;q=0.9,en;q=0.5",
+      "industry": "Consulting"
+    },
+    {
+      "email": "marco.rossi@aurora.example",
+      "firstName": "Marco",
+      "lastName": "Rossi",
+      "company": {
+        "name": "Aurora Srl"
+      },
+      "address": {
+        "country": "Italy"
+      },
+      "locale": "Italian",
+      "industry": "Food"
+    },
+    {
+      "email": "yuki.tanaka@sakura.example",
+      "firstName": "Yuki",
+      "lastName": "Tanaka",
+      "company": {
+        "name": "Sakura KK"
+      },
+      "address": {
+        "country": "JP"
+      },
+      "locale": "",
+      "industry": "Electronics"
+    },
+    {
+      "email": "pierre.leroy@atelier.example",
+      "firstName": "Pierre",
+      "lastName": "Leroy",
+      "company": {
+        "name": "Atelier Leroy"
+      },
+      "address": {
+        "country": "France"
+      },
+      "locale": "",
+      "industry": "Design"
+    },
+    {
+      "email": "Carlos Ruiz <carlos.ruiz@andes.example>",
+      "firstName": "Carlos",
+      "lastName": "Ruiz",
+      "company": {
+        "name": "Andes Corp"
+      },
+      "address": {
+        "country": "Chile"
+      },
+      "locale": "spa",
+      "industry": "Mining"
+    },
+    {
+      "email": "not-an-email",
+      "firstName": "Bad",
+      "lastName": "Address",
+      "company": {
+        "name": "Nowhere"
+      },
+      "address": {
+        "country": ""
+      },
+      "locale": "en",
+      "industry": ""
+    },
+    {
+      "email": "",
+      "firstName": "No",
+      "lastName": "Address",
+      "company": {
+        "name": "Nowhere"
+      },
+      "address": {
+        "country": ""
+      },
+      "locale": "fr",
+      "industry": ""
+    },
+    {
+      "email": "JEAN.DUPONT@lumiere.example",
+      "firstName": "Jean",
+      "lastName": "Dupont",
+      "company": {
+        "name": "Lumière SA"
+      },
+      "address": {
+        "country": "France"
+      },
+      "locale": "fr",
+      "industry": "Lighting"
+    },
+    {
+      "email": "unsubscribed.person@old.example",
+      "firstName": "Former",
+      "lastName": "Contact",
+      "company": {
+        "name": "Old Co"
+      },
+      "address": {
+        "country": "UK"
+      },
+      "locale": "en",
+      "industry": ""
+    }
+  ]
+}
