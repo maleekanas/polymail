@@ -20,6 +20,8 @@ const state = {
 // ------------------------------------------------------------------ helpers
 async function api(path, { method = "GET", json, form } = {}) {
   const headers = { "X-Polymail": "1" };
+  const senderToken = savedSenderToken();
+  if (senderToken) headers["X-Polymail-Sender"] = senderToken;
   let body;
   if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
   if (form) body = form;
@@ -104,22 +106,7 @@ $("#logout").addEventListener("click", async () => {
 
 async function startApp() {
   $("#login-view").hidden = true; $("#app-view").hidden = false; $("#who").hidden = false;
-  state.config = await api("/api/config");
-  const c = state.config;
-  setText("#sender-line", c.sender ? `From ${c.sender.from_name ? c.sender.from_name + " · " : ""}${c.sender.from_email}`
-    + (c.smtp && c.smtp.host ? ` via ${c.smtp.host}` : " · no SMTP server") : "Sender not configured");
-  setText("#max-upload", c.max_upload_mb);
-  setText("#rate-line", `Sends ${c.rate_per_minute} emails a minute, ${c.batch_size} per request.`);
-  $("#load-unsubscribed").hidden = !(c.unsubscribe && c.unsubscribe.mode === "kv");
-  const box = $("#problems");
-  box.replaceChildren();
-  if (c.problems && c.problems.length) {
-    box.append(el("strong", "Setup notes"));
-    const ul = el("ul");
-    c.problems.forEach((p) => ul.append(el("li", p)));
-    box.append(ul);
-    box.hidden = false;
-  } else { box.hidden = true; }
+  applyConfig(await api("/api/config"), true);
 
   const saved = load("polymail:template", null);
   if (saved && (saved.yaml || saved.html)) { state.template = saved; }
@@ -132,6 +119,255 @@ async function startApp() {
   loadCampaignLog();
   checkTemplate(true);
 }
+
+function applyConfig(c, fillForm) {
+  if (c.saved_unreadable) storeSenderToken("", false);  // made with an old SECRET_KEY: ask for the settings again
+  state.config = c;
+  const ready = !!(c.sender && c.smtp && c.smtp.host);
+  const line = $("#sender-line");
+  line.textContent = c.sender ? `From ${c.sender.from_name ? c.sender.from_name + " · " : ""}${c.sender.from_email}`
+    + (c.smtp && c.smtp.host ? ` via ${c.smtp.host}` : " · no SMTP server") : "Sender not configured: set it up";
+  line.classList.toggle("missing", !ready);
+  setText("#sender-summary", ready ? `${c.sender.from_email} via ${c.smtp.host}` : "not set up yet");
+  if (fillForm) {
+    fillSenderForm(c.setup);
+    if (!ready) $("#step-sender").open = true;
+  }
+  setText("#max-upload", c.max_upload_mb);
+  setText("#rate-line", `Sends ${c.rate_per_minute} emails a minute, ${c.batch_size} per request.`);
+  $("#load-unsubscribed").hidden = !(c.unsubscribe && c.unsubscribe.mode === "kv");
+  const box = $("#problems");
+  box.replaceChildren();
+  if (c.problems && c.problems.length) {
+    box.append(el("strong", "Setup notes"));
+    const ul = el("ul");
+    c.problems.forEach((p) => ul.append(el("li", p)));
+    box.append(ul);
+    box.hidden = false;
+  } else { box.hidden = true; }
+}
+
+// ------------------------------------------------------------------ sender settings
+// Server details per provider. "help" lines are shown under the provider; "user" and "pass" label the fields.
+const PROVIDERS = [
+  { id: "", label: "Choose your email provider…" },
+  { id: "gmail", label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 587, security: "starttls", rate: 20,
+    user: "Your full Gmail address", pass: "App password (16 letters)", sameUser: true,
+    help: ["Turn on 2-Step Verification for the Google account.",
+      "Create an App password: Google Account › Security › 2-Step Verification › App passwords. Paste it below (spaces don't matter).",
+      "The From address must be this Gmail address or an alias added under Gmail Settings › Accounts › Send mail as.",
+      "Gmail sends to about 500 people a day (Google Workspace: 2,000). Larger lists need a sending service."],
+    link: "https://myaccount.google.com/apppasswords" },
+  { id: "outlook", label: "Outlook.com / Hotmail / Live", host: "smtp-mail.outlook.com", port: 587, security: "starttls", rate: 10,
+    user: "Your full Outlook.com address", pass: "Password or app password", sameUser: true,
+    help: ["If your account has two-step verification, create an app password at account.microsoft.com › Security.",
+      "Microsoft is turning off password sign-in for SMTP on personal accounts. If Test connection says the login was refused, send through a service such as Brevo or SendGrid with your own domain.",
+      "Outlook.com allows about 300 recipients a day."],
+    link: "https://account.microsoft.com/security" },
+  { id: "m365", label: "Microsoft 365 (work or school), password", host: "smtp.office365.com", port: 587, security: "starttls", rate: 30,
+    user: "Your work email address", pass: "Password or app password", sameUser: true,
+    help: ["An admin must allow Authenticated SMTP for the mailbox: Microsoft 365 admin center › Users › the user › Mail › Manage email apps.",
+      "Microsoft is retiring password sign-in for SMTP. If the login is refused with \"basic authentication is disabled\", use \"Microsoft 365 (OAuth)\" below.",
+      "The From address must be this mailbox or one it has Send As rights for. Limit: 10,000 recipients a day, 30 messages a minute."] },
+  { id: "m365-oauth", label: "Microsoft 365 (OAuth, no password)", host: "smtp.office365.com", port: 587, security: "starttls", rate: 30,
+    auth: "oauth2-microsoft", user: "Mailbox address to send from", sameUser: true,
+    help: ["Entra admin center › App registrations › New registration. Copy the Application (client) ID and Directory (tenant) ID.",
+      "API permissions › Add › APIs my organization uses › Office 365 Exchange Online › Application permissions › SMTP.SendAsApp. Grant admin consent.",
+      "Certificates & secrets › New client secret. Paste its Value below.",
+      "In Exchange Online PowerShell: New-ServicePrincipal -AppId <client ID> -ObjectId <object ID from Enterprise applications>, then Add-MailboxPermission -Identity <mailbox> -User <that service principal> -AccessRights FullAccess.",
+      "Authenticated SMTP must be allowed for the mailbox."],
+    link: "https://learn.microsoft.com/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth" },
+  { id: "yahoo", label: "Yahoo Mail", host: "smtp.mail.yahoo.com", port: 465, security: "ssl", rate: 10,
+    user: "Your full Yahoo address", pass: "App password", sameUser: true,
+    help: ["Yahoo Account Security › Generate app password. Your normal password will not work."] },
+  { id: "icloud", label: "iCloud Mail", host: "smtp.mail.me.com", port: 587, security: "starttls", rate: 10,
+    user: "Your iCloud email address", pass: "App-specific password", sameUser: true,
+    help: ["appleid.apple.com › Sign-In and Security › App-Specific Passwords."] },
+  { id: "zoho", label: "Zoho Mail", host: "smtp.zoho.com", port: 465, security: "ssl", rate: 20,
+    user: "Your Zoho email address", pass: "Password or app password", sameUser: true,
+    help: ["EU accounts use smtp.zoho.eu, India smtp.zoho.in. With two-factor sign-in, create an app password in Zoho Accounts › Security."] },
+  { id: "sendgrid", label: "SendGrid", host: "smtp.sendgrid.net", port: 587, security: "starttls", rate: 60,
+    user: "Username (the word apikey)", pass: "API key", fixedUser: "apikey",
+    help: ["Settings › API Keys › Create (Mail Send permission). The username is literally apikey.",
+      "Verify your sender or authenticate your domain in SendGrid first."] },
+  { id: "brevo", label: "Brevo (Sendinblue)", host: "smtp-relay.brevo.com", port: 587, security: "starttls", rate: 60,
+    user: "SMTP login (from Brevo)", pass: "SMTP key",
+    help: ["Brevo › SMTP & API › SMTP: copy the login and generate an SMTP key. Add and verify your sender or domain."] },
+  { id: "mailgun", label: "Mailgun", host: "smtp.mailgun.org", port: 587, security: "starttls", rate: 60,
+    user: "SMTP user (e.g. postmaster@mg.yourdomain.com)", pass: "SMTP password",
+    help: ["Sending › Domain settings › SMTP credentials. EU region: smtp.eu.mailgun.org."] },
+  { id: "ses", label: "Amazon SES", host: "email-smtp.us-east-1.amazonaws.com", port: 587, security: "starttls", rate: 60,
+    user: "SMTP username", pass: "SMTP password",
+    help: ["SES console › SMTP settings › Create SMTP credentials (these are not your AWS access keys).",
+      "Change us-east-1 in the server name to your SES region. Verify your domain and leave the sandbox to email anyone."] },
+  { id: "postmark", label: "Postmark", host: "smtp.postmarkapp.com", port: 587, security: "starttls", rate: 60,
+    user: "Server API token", pass: "Server API token (again)",
+    help: ["Use the server's API token as both username and password. Postmark is for one-to-one mail; use a Broadcast stream for campaigns."] },
+  { id: "custom", label: "Other provider (enter server details)", rate: 30,
+    help: ["Find the SMTP server, port and security in your provider's help pages. Port 587 uses STARTTLS, port 465 SSL/TLS. Port 25 is usually blocked on Vercel."] },
+];
+const SENDER_KEY = "polymail:sender-token";
+const senderForm = () => $("#sender-form");
+const field = (name) => senderForm().elements[name];
+
+function savedSenderToken() {
+  try { return sessionStorage.getItem(SENDER_KEY) || localStorage.getItem(SENDER_KEY) || ""; } catch { return ""; }
+}
+function storeSenderToken(token, remember) {
+  try {
+    localStorage.removeItem(SENDER_KEY); sessionStorage.removeItem(SENDER_KEY);
+    if (token) (remember ? localStorage : sessionStorage).setItem(SENDER_KEY, token);
+  } catch { /* storage blocked: settings last until the page is closed */ }
+}
+
+function providerById(id) { return PROVIDERS.find((p) => p.id === id) || PROVIDERS[0]; }
+function guessProvider(host) {
+  const found = PROVIDERS.find((p) => p.host && p.host === host);
+  return found ? found.id : (host ? "custom" : "");
+}
+
+function initSenderForm() {
+  const select = $("#provider");
+  PROVIDERS.forEach((p) => { const o = el("option", p.label); o.value = p.id; select.append(o); });
+  select.addEventListener("change", () => applyProvider(true));
+  $("#smtp-auth").addEventListener("change", updateAuthFields);
+  field("from_email").addEventListener("input", syncUsername);
+  field("smtp_security").addEventListener("change", () => {
+    const port = field("smtp_port");
+    if (!port.value || port.value === "587" || port.value === "465") port.value = field("smtp_security").value === "ssl" ? "465" : "587";
+  });
+  $("#sender-line").addEventListener("click", () => { $("#step-sender").open = true; $("#step-sender").scrollIntoView({ behavior: "smooth" }); });
+  $("#sender-remember").checked = (() => { try { return !sessionStorage.getItem(SENDER_KEY); } catch { return true; } })();
+}
+
+function applyProvider(fill) {
+  const p = providerById($("#provider").value);
+  const help = $("#provider-help");
+  help.replaceChildren();
+  if (p.help) {
+    const ol = el("ol");
+    p.help.forEach((line) => ol.append(el("li", line)));
+    help.append(ol);
+    if (p.link) { const a = el("a", "Open the provider's page ↗"); a.href = p.link; a.target = "_blank"; a.rel = "noopener noreferrer"; help.append(a); }
+  }
+  setText("#username-label", p.user || "Username");
+  setText("#password-label", p.pass || "Password");
+  if (fill && p.id) {
+    if (p.host !== undefined) field("smtp_host").value = p.host;
+    if (p.port) field("smtp_port").value = p.port;
+    if (p.security) field("smtp_security").value = p.security;
+    field("smtp_auth").value = p.auth || "password";
+    if (p.rate && !field("rate_per_minute").value) field("rate_per_minute").value = p.rate;
+    if (p.fixedUser) field("smtp_username").value = p.fixedUser;
+    else if (p.sameUser) field("smtp_username").value = field("from_email").value;
+    else if (field("smtp_username").value === "apikey") field("smtp_username").value = "";
+    if (p.id === "custom") field("smtp_host").focus();
+  }
+  updateAuthFields();
+}
+
+function syncUsername() {
+  const p = providerById($("#provider").value);
+  const user = field("smtp_username");
+  if (p.sameUser && (!user.value || user.dataset.synced === "1")) { user.value = field("from_email").value; user.dataset.synced = "1"; }
+}
+
+function updateAuthFields() {
+  const oauth = field("smtp_auth").value === "oauth2-microsoft";
+  $("#oauth-fields").hidden = !oauth;
+  $("#password-fields").hidden = oauth;
+}
+
+function fillSenderForm(setup) {
+  if (!setup) return;
+  const f = setup.form || {};
+  ["from_email", "from_name", "reply_to", "sender_company", "sender_title", "sender_phone", "sender_address",
+    "smtp_host", "smtp_port", "smtp_username", "ms_tenant_id", "ms_client_id", "rate_per_minute"].forEach((name) => {
+    field(name).value = f[name] || "";
+  });
+  field("smtp_security").value = f.smtp_security === "ssl" ? "ssl" : "starttls";
+  field("smtp_auth").value = f.smtp_auth === "oauth2-microsoft" ? "oauth2-microsoft" : "password";
+  field("smtp_password").value = ""; field("ms_client_secret").value = "";
+  field("smtp_password").placeholder = f.smtp_password_set ? "saved (leave empty to keep)" : "";
+  field("ms_client_secret").placeholder = f.ms_client_secret_set ? "saved (leave empty to keep)" : "";
+  $("#provider").value = f.provider || guessProvider(f.smtp_host);
+  if (f.smtp_auth === "oauth2-microsoft" && f.smtp_host === "smtp.office365.com") $("#provider").value = "m365-oauth";
+  field("smtp_username").dataset.synced = field("smtp_username").value && field("smtp_username").value === field("from_email").value ? "1" : "";
+  applyProvider(false);
+  const note = $("#sender-source");
+  const notes = [];
+  if (setup.smtp_source === "server") notes.push("The SMTP server comes from the Vercel environment variables. Enter a server here to use another one from this browser.");
+  if (setup.sender_source === "server" && setup.smtp_source !== "browser") notes.push("The From address comes from the Vercel environment variables.");
+  note.textContent = notes.join(" ");
+  note.hidden = !notes.length;
+}
+
+function senderProfile() {
+  const data = {};
+  for (const element of senderForm().elements) {
+    if (element.name) data[element.name] = element.value;
+  }
+  // The server details belong to the environment variables when nothing SMTP-related was typed here.
+  if (!data.smtp_host.trim()) {
+    ["smtp_port", "smtp_username", "smtp_password", "ms_tenant_id", "ms_client_id", "ms_client_secret"].forEach((k) => { data[k] = ""; });
+    data.smtp_security = ""; data.smtp_auth = "";
+  }
+  if (state.config && state.config.setup && state.config.setup.smtp_source === "server" && data.smtp_host === state.config.setup.form.smtp_host) {
+    // Unchanged server-side SMTP: keep using the environment variables instead of copying them into the browser.
+    ["smtp_host", "smtp_port", "smtp_username", "smtp_password", "ms_tenant_id", "ms_client_id", "ms_client_secret", "smtp_security", "smtp_auth"].forEach((k) => { data[k] = ""; });
+  }
+  if (state.config && state.config.setup && state.config.setup.sender_source === "server") {
+    const form = state.config.setup.form;
+    ["from_email", "from_name", "reply_to", "sender_company", "sender_title", "sender_phone", "sender_address", "rate_per_minute"]
+      .forEach((k) => { if (data[k] === (form[k] || "")) data[k] = ""; });
+  }
+  return data;
+}
+
+function senderStatus(text, kind) {
+  const s = $("#sender-status");
+  s.textContent = text || ""; s.className = kind || "";
+}
+
+$("#sender-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const button = e.submitter || $("#sender-form button.primary");
+  setText("#sender-error", ""); senderStatus("");
+  busy(button, true, "Saving…");
+  try {
+    const r = await api("/api/sender", { method: "POST", json: { profile: senderProfile() } });
+    storeSenderToken(r.token, $("#sender-remember").checked);
+    applyConfig(r.config, true);
+    $("#step-sender").open = true;
+    const ready = r.config.sender && r.config.smtp && r.config.smtp.host;
+    senderStatus(ready ? "Saved. Use Test connection, then send yourself a test email in step 3."
+      : "Saved. Add the missing details listed at the top before sending.", ready ? "ok" : "warn");
+  } catch (err) {
+    setText("#sender-error", err.message);
+  } finally { busy(button, false); }
+});
+
+$("#sender-verify").addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  setText("#sender-error", ""); senderStatus("");
+  busy(button, true, "Connecting…");
+  try {
+    const r = await api("/api/sender/verify", { method: "POST", json: { profile: senderProfile() } });
+    senderStatus(r.message + (r.warning ? " Note: " + r.warning : "") + " Click Save to keep these settings.", r.warning ? "warn" : "ok");
+  } catch (err) {
+    setText("#sender-error", err.message.replace(" | ", "\n\n"));
+  } finally { busy(button, false); }
+});
+
+$("#sender-forget").addEventListener("click", async () => {
+  if (!confirm("Forget the sender settings saved in this browser?")) return;
+  storeSenderToken("", false);
+  setText("#sender-error", "");
+  applyConfig(await api("/api/config"), true);
+  senderStatus("Forgotten. Settings from the Vercel environment variables, if any, are used.", "warn");
+});
+
+initSenderForm();
 
 // ------------------------------------------------------------------ template editor
 function showFile(name) {

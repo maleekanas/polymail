@@ -156,10 +156,11 @@ How it fits Vercel's limits:
    finds `app.py` and `requirements.txt` and deploys it as a Flask app. Nothing to build.
 
 3. **Add environment variables** (*Project → Settings → Environment Variables*), from
-   `.env.example`. Required: `APP_PASSWORD`, `SECRET_KEY`, `UNSUBSCRIBE_SECRET`, `FROM_EMAIL`,
-   `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`. Recommended:
-   `FROM_NAME`, `SENDER_ADDRESS` (postal address required by anti-spam law), `RATE_PER_MINUTE`.
-   Then *Deployments → Redeploy* so they take effect.
+   `.env.example`. Required: `APP_PASSWORD` (the site's sign-in password), `SECRET_KEY` and
+   `UNSUBSCRIBE_SECRET` (two long random strings). Then *Deployments → Redeploy* so they take effect.
+   The sender and SMTP server can be typed in the website (next step) or set here as
+   `FROM_EMAIL`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+   `FROM_NAME`, `SENDER_ADDRESS`, `RATE_PER_MINUTE`.
 
 4. **Optional: record unsubscribes automatically.** Add an Upstash Redis database from the Vercel
    Marketplace (*Storage → Create → Upstash for Redis*) and connect it to the project. Its
@@ -168,7 +169,37 @@ How it fits Vercel's limits:
    emailed to you (`UNSUBSCRIBE_NOTIFY_EMAIL`, or `REPLY_TO`, or `FROM_EMAIL`) and you paste the
    address into "Do not email".
 
-5. Open the site, sign in with `APP_PASSWORD`, and check the "Setup notes" box at the top.
+5. Open the site, sign in with `APP_PASSWORD`, open **Sender settings**, pick your email provider
+   and enter your From address and SMTP sign-in. **Test connection** signs in without sending;
+   **Save** keeps the settings. Then send yourself a test email in step 3.
+
+### Sender settings and email providers
+
+The **Provider** list fills in the server, port and security and shows what each provider needs:
+
+| Provider | Server | Port / security | Password |
+|---|---|---|---|
+| Gmail / Google Workspace | smtp.gmail.com | 587 STARTTLS | App password (needs 2-Step Verification) |
+| Outlook.com / Hotmail | smtp-mail.outlook.com | 587 STARTTLS | password or app password, where Microsoft still allows it |
+| Microsoft 365, password | smtp.office365.com | 587 STARTTLS | needs Authenticated SMTP on the mailbox |
+| Microsoft 365, OAuth | smtp.office365.com | 587 STARTTLS | app registration with `SMTP.SendAsApp`: no password |
+| Yahoo, iCloud, Zoho | preset | preset | app password |
+| SendGrid, Brevo, Mailgun, Amazon SES, Postmark | preset | 587 STARTTLS | the service's SMTP key |
+| Any other provider | you enter it | 587 STARTTLS or 465 SSL/TLS | |
+
+- Settings typed in the website are encrypted with a key made from `SECRET_KEY` and remembered in
+  that browser only (untick *Remember on this computer* to keep them for this tab). Changing
+  `SECRET_KEY` makes them unreadable: the page then asks for them again.
+- An empty field uses the environment variable with the same meaning. When you type an SMTP
+  server, none of the server's SMTP variables are used with it, so a password stored in Vercel is
+  never sent to a server typed in the browser.
+- Gmail, Outlook and Microsoft 365 send only from the signed-in address or an alias added to it;
+  the page warns when the From address is different.
+- Microsoft is retiring password sign-in (basic authentication) for SMTP. If Microsoft 365 refuses
+  the password, use **Microsoft 365 (OAuth)**: the steps are shown in the page. The same can be
+  set in Vercel with `SMTP_AUTH=oauth2-microsoft`, `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`.
+- The public unsubscribe page cannot see a browser's settings. To record unsubscribes, connect a
+  KV database (step 4) or also set the SMTP variables in Vercel.
 
 Every push to GitHub redeploys the site. Each unsubscribe link is
 `https://<your-site>/unsubscribe?...`. It is signed with `UNSUBSCRIBE_SECRET`, so keep that value
@@ -193,7 +224,9 @@ Then open http://127.0.0.1:5000. Without `SMTP_HOST`, previews and dry runs stil
 
 - The password and session cookie (HttpOnly, Secure, SameSite=Lax) protect every `/api` route.
   Each call also needs an `X-Polymail` header, which a form on another site cannot send.
-- SMTP credentials stay in Vercel's environment variables and are never sent to the browser.
+- SMTP credentials in Vercel's environment variables are never sent to the browser. Those typed in
+  "Sender settings" are kept in the browser only as a token encrypted by the server (Fernet, key
+  derived from `SECRET_KEY`), and the password is never shown again.
 - Templates edited in the browser run in Jinja's sandbox. Uploaded XML is parsed with
   `defusedxml`. Contact data is shown with `textContent`, and email previews render in a sandboxed
   iframe.

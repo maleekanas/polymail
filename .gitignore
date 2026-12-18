@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+.env
+config.yaml
+logs/
+outbox/
+preview/

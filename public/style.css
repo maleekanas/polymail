@@ -96,3 +96,24 @@ tr.st-skipped-suppressed td:nth-child(4) { color: var(--warn); }
 .progress { height: 8px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 8px 0; }
 #bar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .foot { text-align: center; font-size: 12px; padding: 24px 16px 40px; }
+
+/* sender settings */
+details.card > summary { list-style: none; cursor: pointer; color: inherit; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary h2 { margin: 0; }
+details.card[open] > summary h2 { margin-bottom: 8px; }
+details.card > summary h2::after { content: "▸"; margin-left: auto; color: var(--muted); font-size: 14px; }
+details.card[open] > summary h2::after { content: "▾"; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 14px; display: grid; gap: 10px; margin: 0; min-width: 0; align-content: start; }
+legend { font-weight: 600; font-size: 14px; padding: 0 4px; }
+.grid3 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+.grid2.tight { gap: 10px; }
+.help { background: color-mix(in srgb, var(--accent) 7%, var(--card)); border-radius: 8px; padding: 8px 12px; }
+.help:empty { display: none; }
+.help ol { margin: 4px 0 0; padding-left: 18px; }
+.help a { color: var(--accent); }
+#sender-status.ok { color: var(--good); }
+#sender-status.warn { color: var(--warn); }
+#sender-line { color: var(--muted); font-size: 14px; }
+#sender-line.missing { color: var(--bad); font-weight: 600; }
+input[type=text], input[type=email], input[type=password], select { min-width: 0; }

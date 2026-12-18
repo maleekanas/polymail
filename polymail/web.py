@@ -5,8 +5,10 @@ the campaign log. The server is stateless. Each request does one small job
 (import files, render a preview, send one batch) inside a serverless
 function's time limit. The browser sends the next batch until the list is done.
 
-Configuration comes from environment variables only (see .env.example). The
-SMTP password never reaches the browser. Every /api call needs the signed-in
+Configuration comes from environment variables (see .env.example) and from the
+"Sender settings" form, whose values the browser keeps as a token only the
+server can decrypt (see polymail.profile). SMTP passwords never reach the
+browser in readable form. Every /api call needs the signed-in
 session cookie and an ``X-Polymail: 1`` header, which a form on another site
 cannot set (CSRF guard).
 """
@@ -34,8 +36,10 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from polymail.importers import (Contact, ImportErrorWithHint, clean_email, load_contacts_from_bytes,
                                 SUPPORTED)
 from polymail.language import LanguageChoice, is_rtl
+from polymail.profile import ProfileError, clean as clean_profile, merged_env, public_view, seal, unseal
 from polymail.render import EmailTemplate, TemplateError
-from polymail.sender import (ConfigError, FatalSendError, NullTransport, Settings, SmtpTransport, _header_text,
+from polymail.sender import (ConfigError, FatalSendError, NullTransport, Settings, SmtpSettings, SmtpTransport,
+                             _header_text,
                              deliver, prepare_message, settings_from_env, unsubscribe_token)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -177,7 +181,7 @@ class ApiError(Exception):
 
 # --------------------------------------------------------------------------- app
 def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[..., smtplib.SMTP] | None = None,
-               kv: KvStore | None = None, sleep: Callable[[float], None] = time.sleep,
+               token_fetcher: Callable[[SmtpSettings], str] | None = None, kv: KvStore | None = None, sleep: Callable[[float], None] = time.sleep,
                clock: Callable[[], float] = time.monotonic) -> Flask:
     env = dict(os.environ if env is None else env)
     app = Flask(__name__, static_folder=None)
@@ -206,9 +210,22 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             f"https://{env['VERCEL_PROJECT_PRODUCTION_URL']}" if env.get("VERCEL_PROJECT_PRODUCTION_URL") else "")
         return (configured or request.host_url).rstrip("/")
 
-    def settings_for(campaign: str = "campaign") -> Settings:
+    def profile() -> dict[str, str]:
+        """The sender settings typed in this browser (X-Polymail-Sender header)."""
         try:
-            settings = settings_from_env(env, campaign_id=campaign or "campaign")
+            return unseal(request.headers.get("X-Polymail-Sender", ""), secret)
+        except ProfileError as exc:
+            raise ApiError(str(exc), 409) from exc
+
+    def transport_for(settings: Settings) -> SmtpTransport:
+        return SmtpTransport(settings.smtp, smtp_factory, token_fetcher)
+
+    def settings_for(campaign: str = "campaign", sender: Mapping[str, str] | None = None) -> Settings:
+        """Settings for this request: environment variables, overridden by the browser's sender settings."""
+        if sender is None:
+            sender = profile() if request.path.startswith("/api/") else {}
+        try:
+            settings = settings_from_env(merged_env(env, sender), campaign_id=campaign or "campaign")
         except ConfigError as exc:
             raise ApiError(str(exc), 503) from exc
         settings.unsubscribe_secret = unsubscribe_secret
@@ -322,37 +339,114 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
     @app.get("/api/config")
     @api
     def config() -> Any:
+        return jsonify(config_payload())
+
+    def config_payload(sender: Mapping[str, str] | None = None) -> dict[str, Any]:
         problems: list[str] = []
+        saved_unreadable = ""
+        if sender is None:
+            try:
+                sender = profile()
+            except ApiError as exc:
+                sender, saved_unreadable = {}, str(exc)
+                problems.append(saved_unreadable)
         try:
-            settings = settings_for()
+            settings = settings_for(sender=sender)
         except ApiError as exc:
             settings = None
-            problems.append(str(exc))
+            message = str(exc)
+            if message == "FROM_EMAIL is not set.":
+                message = "No sender yet: open Sender settings and enter your From address and SMTP server."
+            problems.append(message)
         if settings and not settings.smtp.host:
-            problems.append("SMTP_HOST is not set: previews and dry runs work, sending does not.")
-        if settings and settings.smtp.username and not settings.smtp.password:
-            problems.append("SMTP_USERNAME is set but SMTP_PASSWORD is empty.")
+            problems.append("No SMTP server: previews and dry runs work, sending does not. "
+                            "Enter one in Sender settings.")
+        if settings and settings.smtp.auth == "password" and settings.smtp.username and not settings.smtp.password:
+            problems.append("An SMTP username is set but the password is empty.")
         if not env.get("SECRET_KEY"):
             problems.append("SECRET_KEY is not set: sessions are signed with a key made from APP_PASSWORD.")
         if not env.get("UNSUBSCRIBE_SECRET"):
             problems.append("UNSUBSCRIBE_SECRET is not set: unsubscribe links stop working if SECRET_KEY changes.")
+        if settings and settings.smtp.host:
+            warning = sender_warning(settings)
+            if warning:
+                problems.append(warning)
         rate = settings.rate_per_minute if settings else 30.0
         batch = max(1, min(MAX_BATCH, int(send_budget * rate / 60))) if rate > 0 else MAX_BATCH
-        unsub_mode = "kv" if kv else ("email" if settings and settings.smtp.host else "none")
+        # The public unsubscribe page has no browser settings: it can only email you through the server's own SMTP.
+        server_smtp = bool(env.get("SMTP_HOST") and env.get("FROM_EMAIL"))
+        unsub_mode = "kv" if kv else ("email" if server_smtp else "none")
         if unsub_mode == "email":
             problems.append("No KV database: unsubscribe requests are emailed to you, add them to the suppression list.")
-        if unsub_mode == "none":
-            problems.append("Unsubscribe requests cannot be recorded: connect a KV database or set SMTP_HOST.")
-        return jsonify(
+        if unsub_mode == "none" and settings and settings.smtp.host:
+            problems.append("Unsubscribe clicks cannot be recorded yet: connect an Upstash Redis (KV) database to the "
+                            "Vercel project (Storage), or also set the SMTP settings as Vercel environment variables. "
+                            "Until then, people can still unsubscribe by replying.")
+        return dict(
             sender=dict(from_email=settings.from_email, from_name=settings.from_name, reply_to=settings.reply_to,
                         template_vars=sorted(settings.template_vars)) if settings else None,
             smtp=dict(host=settings.smtp.host, port=settings.smtp.port, security=settings.smtp.security,
-                      username=settings.smtp.username, password_set=bool(settings.smtp.password)) if settings else None,
+                      auth=settings.smtp.auth, username=settings.smtp.username,
+                      password_set=bool(settings.smtp.password or settings.smtp.oauth_client_secret))
+            if settings else None,
+            setup=public_view(env, sender), saved_unreadable=bool(saved_unreadable),
             rate_per_minute=rate, batch_size=batch, send_budget_seconds=send_budget,
             max_upload_mb=round(app.config["MAX_CONTENT_LENGTH"] / 1024 / 1024, 1),
             unsubscribe=dict(mode=unsub_mode, url=f"{base_url()}/unsubscribe"),
             supported_files=sorted(SUPPORTED), problems=problems,
         )
+
+    def sender_warning(settings: Settings) -> str:
+        host, user, sender = settings.smtp.host, settings.smtp.username.lower(), settings.from_email.lower()
+        personal = ("smtp.gmail.com", "smtp-mail.outlook.com", "smtp.office365.com", "smtp.mail.yahoo.com",
+                    "smtp.mail.me.com")
+        if host in personal and user and "@" in user and user != sender:
+            return (f"{host} sends only from the signed-in account ({user}) or an alias you have added to it. "
+                    f"If {sender} is not one, messages are rejected or rewritten.")
+        return ""
+
+    # ------------------------------------------------------------------ sender settings typed in the browser
+    def submitted_profile(data: Mapping[str, Any]) -> dict[str, str]:
+        raw = data.get("profile")
+        if not isinstance(raw, dict):
+            raise ApiError("Expected the sender settings.")
+        try:
+            previous = profile()
+        except ApiError:
+            previous = {}
+        try:
+            return clean_profile(raw, previous)
+        except ProfileError as exc:
+            raise ApiError(str(exc)) from exc
+
+    @app.post("/api/sender")
+    @api
+    def save_sender() -> Any:
+        sender = submitted_profile(body())
+        if not sender:
+            return jsonify(token="", config=config_payload({}))
+        return jsonify(token=seal(sender, secret), config=config_payload(sender))
+
+    @app.post("/api/sender/verify")
+    @api
+    def verify_sender() -> Any:
+        data = body()
+        sender = submitted_profile(data) if isinstance(data.get("profile"), dict) else profile()
+        settings = settings_for("verify", sender)
+        if not settings.smtp.host:
+            raise ApiError("Enter the SMTP server first.")
+        transport = transport_for(settings)
+        try:
+            transport.check()
+        except FatalSendError as exc:
+            raise ApiError(str(exc), 502) from exc
+        finally:
+            transport.close()
+        signed = (f"signed in as {settings.smtp.username}" if settings.smtp.username
+                  else "connected without signing in")
+        return jsonify(ok=True, message=f"{settings.smtp.host}:{settings.smtp.port} accepted the connection and "
+                                        f"{signed}. Send yourself a test email to check delivery.",
+                       warning=sender_warning(settings))
 
     @app.get("/api/template/default")
     @api
@@ -438,14 +532,14 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         contact.email = to
         settings = settings_for(str(data.get("campaign") or "test"))
         if not settings.smtp.host:
-            raise ApiError("SMTP_HOST is not set on the server.", 503)
+            raise ApiError("No SMTP server: enter one in Sender settings.", 503)
         try:
             prepared = prepare_message(contact, template, settings, choice)
         except TemplateError as exc:
             raise ApiError(f"Template: {exc}") from exc
         msg = prepared.message
         msg.replace_header("Subject", "[TEST] " + prepared.rendered.subject)
-        transport = SmtpTransport(settings.smtp, smtp_factory)
+        transport = transport_for(settings)
         try:
             result = deliver(msg, transport, max_retries=1, sleep=sleep)
         except FatalSendError as exc:
@@ -473,7 +567,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         template = template_from_body(data)
         settings = settings_for(campaign)
         if not dry_run and not settings.smtp.host:
-            raise ApiError("SMTP_HOST is not set on the server.", 503)
+            raise ApiError("No SMTP server: enter one in Sender settings.", 503)
 
         contacts = [(raw, _contact_from_json(raw)) for raw in batch]
         try:
@@ -481,7 +575,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         except Exception as exc:  # noqa: BLE001 - never send when the unsubscribe list cannot be read
             raise ApiError(f"Cannot read the unsubscribe list ({type(exc).__name__}); nothing was sent.", 502) from exc
 
-        transport = NullTransport() if dry_run else SmtpTransport(settings.smtp, smtp_factory)
+        transport = NullTransport() if dry_run else transport_for(settings)
         interval = 60.0 / settings.rate_per_minute if settings.rate_per_minute > 0 else 0.0
         started, last_send = clock(), None
         rows: list[dict[str, Any]] = []
@@ -568,7 +662,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         if kv:
             kv.add(email)
             return
-        settings = settings_for("unsubscribe")
+        settings = settings_for("unsubscribe", {})
         if not settings.smtp.host:
             raise RuntimeError("no KV database and no SMTP server to record the request")
         notify = clean_email(env.get("UNSUBSCRIBE_NOTIFY_EMAIL") or "") or settings.reply_to or settings.from_email
@@ -579,7 +673,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         msg.set_content(f"{email} asked to stop receiving emails"
                         f"{f' (campaign {_header_text(campaign)[:100]})' if campaign else ''}.\n\n"
                         "Add the address to the suppression list in polymail before your next send.\n")
-        transport = SmtpTransport(settings.smtp, smtp_factory)
+        transport = transport_for(settings)
         try:
             result = deliver(msg, transport, max_retries=1, sleep=sleep)
         finally:

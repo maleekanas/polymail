@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">✉</span> polymail <span class="tag">multilingual bulk email</span></div>
     <div class="who" id="who" hidden>
-      <span id="sender-line"></span>
+      <button type="button" class="link" id="sender-line" title="Sender settings"></button>
       <button type="button" class="link" id="logout">Sign out</button>
     </div>
   </header>
@@ -30,6 +30,72 @@
 
   <main id="app-view" hidden>
     <div id="problems" class="notice" hidden></div>
+
+    <!-- 0. Sender settings -->
+    <details class="card" id="step-sender">
+      <summary><h2><span class="num">✉</span> Sender settings <span class="muted small" id="sender-summary"></span></h2></summary>
+      <p class="muted">Who the emails come from and the email server (SMTP) that sends them. Pick your provider to fill in
+        the server details. Settings are encrypted by the server and remembered in this browser; the password is never
+        shown again. Fields left empty use the Vercel environment variables, if any.</p>
+      <p class="notice small" id="sender-source" hidden></p>
+      <form id="sender-form" autocomplete="off">
+        <div class="grid2">
+          <fieldset>
+            <legend>From</legend>
+            <label>From address <input type="email" name="from_email" placeholder="you@yourcompany.com" required></label>
+            <label>From name <input type="text" name="from_name" placeholder="Jane Smith" maxlength="200"></label>
+            <label>Reply-to address <span class="muted small">optional</span>
+              <input type="email" name="reply_to" placeholder="same as From"></label>
+            <label>Company <input type="text" name="sender_company" placeholder="Your Company" maxlength="200"></label>
+            <label>Job title <span class="muted small">optional</span><input type="text" name="sender_title" maxlength="200"></label>
+            <label>Phone <span class="muted small">optional</span><input type="text" name="sender_phone" maxlength="200"></label>
+            <label>Postal address <span class="muted small">required by anti-spam law in most countries</span>
+              <input type="text" name="sender_address" placeholder="1 Example Street, 75001 Paris, France" maxlength="300"></label>
+          </fieldset>
+          <fieldset>
+            <legend>Email server (SMTP)</legend>
+            <label>Provider <select name="provider" id="provider"></select></label>
+            <div class="help small" id="provider-help"></div>
+            <div class="grid3">
+              <label class="span2">SMTP server <input type="text" name="smtp_host" placeholder="smtp.example.com" spellcheck="false"></label>
+              <label>Port <input type="text" name="smtp_port" inputmode="numeric" placeholder="587" size="5"></label>
+            </div>
+            <div class="grid2 tight">
+              <label>Security
+                <select name="smtp_security">
+                  <option value="starttls">STARTTLS (port 587)</option>
+                  <option value="ssl">SSL/TLS (port 465)</option>
+                </select></label>
+              <label>Sign-in
+                <select name="smtp_auth" id="smtp-auth">
+                  <option value="password">Username and password</option>
+                  <option value="oauth2-microsoft">Microsoft 365 OAuth (app)</option>
+                </select></label>
+            </div>
+            <label><span id="username-label">Username</span>
+              <input type="text" name="smtp_username" placeholder="usually your full email address" spellcheck="false" autocomplete="off"></label>
+            <div id="password-fields">
+              <label><span id="password-label">Password</span>
+                <input type="password" name="smtp_password" autocomplete="new-password"></label>
+            </div>
+            <div id="oauth-fields" hidden>
+              <label>Directory (tenant) ID <input type="text" name="ms_tenant_id" placeholder="xxxxxxxx-xxxx-… or contoso.onmicrosoft.com" spellcheck="false"></label>
+              <label>Application (client) ID <input type="text" name="ms_client_id" spellcheck="false"></label>
+              <label>Client secret <input type="password" name="ms_client_secret" autocomplete="new-password"></label>
+            </div>
+            <label>Emails per minute <input type="text" name="rate_per_minute" inputmode="decimal" placeholder="30" size="5"></label>
+          </fieldset>
+        </div>
+        <div class="row wrap">
+          <button type="button" id="sender-verify">Test connection</button>
+          <button type="submit" class="primary">Save</button>
+          <label class="inline small"><input type="checkbox" id="sender-remember" checked> Remember on this computer</label>
+          <button type="button" id="sender-forget" class="ghost danger">Forget saved settings</button>
+        </div>
+        <p class="small" id="sender-status" role="status"></p>
+        <p class="error" id="sender-error" role="alert"></p>
+      </form>
+    </details>
 
     <!-- 1. Contacts -->
     <section class="card" id="step-contacts">

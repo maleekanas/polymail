@@ -18,11 +18,15 @@ from __future__ import annotations
 import csv
 import hashlib
 import hmac
+import json
 import os
 import re
 import smtplib
 import ssl
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -63,6 +67,10 @@ class SmtpSettings:
     username: str = ""
     password: str = ""
     timeout: float = 30.0
+    auth: str = "password"  # password | oauth2-microsoft (Microsoft 365, app-only OAuth: no password sign-in)
+    oauth_tenant: str = ""
+    oauth_client_id: str = ""
+    oauth_client_secret: str = ""
 
 
 @dataclass
@@ -121,6 +129,29 @@ def _security(value: Any) -> str:
     return security
 
 
+AUTH_METHODS = ("password", "oauth2-microsoft")
+_TENANT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
+
+
+def _auth(value: Any) -> str:
+    auth = str(value or "password").lower()
+    if auth not in AUTH_METHODS:
+        raise ConfigError("SMTP_AUTH must be password or oauth2-microsoft.")
+    return auth
+
+
+def _check_oauth(smtp: "SmtpSettings") -> None:
+    if smtp.auth != "oauth2-microsoft" or not smtp.host:
+        return
+    missing = [name for name, value in (("tenant ID", smtp.oauth_tenant), ("client ID", smtp.oauth_client_id),
+                                        ("client secret", smtp.oauth_client_secret), ("mailbox (username)", smtp.username))
+               if not value]
+    if missing:
+        raise ConfigError("Microsoft 365 OAuth needs " + ", ".join(missing) + ".")
+    if not _TENANT.match(smtp.oauth_tenant):
+        raise ConfigError("The Microsoft tenant ID must be a GUID or a domain such as contoso.onmicrosoft.com.")
+
+
 def load_settings(path: str | Path, campaign_id: str | None = None) -> Settings:
     path = Path(path)
     if not path.is_file():
@@ -140,7 +171,13 @@ def load_settings(path: str | Path, campaign_id: str | None = None) -> Settings:
         username=str(smtp_raw.get("username", "") or ""),
         password=password,
         timeout=float(smtp_raw.get("timeout", 30)),
+        auth=_auth(smtp_raw.get("auth")),
+        oauth_tenant=str(smtp_raw.get("tenant_id", "") or ""),
+        oauth_client_id=str(smtp_raw.get("client_id", "") or ""),
+        oauth_client_secret=str(smtp_raw.get("client_secret", "")
+                                or os.environ.get(smtp_raw.get("client_secret_env") or "MS_CLIENT_SECRET", "")),
     )
+    _check_oauth(smtp)
     from_email = str(sender.pop("from_email", "") or "")
     if not from_email or "@" not in from_email:
         raise ConfigError("sender.from_email is required.")
@@ -185,15 +222,21 @@ def settings_from_env(env: Mapping[str, str] | None = None, campaign_id: str = "
         raise ConfigError(f"SMTP_PORT, RATE_PER_MINUTE and MAX_RETRIES must be numbers ({exc}).") from exc
     from_name = (env.get("FROM_NAME") or "").strip()
     sender_vars = {k[len("SENDER_"):].lower(): v for k, v in env.items() if k.startswith("SENDER_") and v}
+    smtp = SmtpSettings(
+        host=(env.get("SMTP_HOST") or "").strip(),
+        port=port,
+        security=security,
+        username=(env.get("SMTP_USERNAME") or "").strip(),
+        password=env.get("SMTP_PASSWORD") or "",
+        timeout=float(env.get("SMTP_TIMEOUT") or 20),
+        auth=_auth(env.get("SMTP_AUTH")),
+        oauth_tenant=(env.get("MS_TENANT_ID") or "").strip(),
+        oauth_client_id=(env.get("MS_CLIENT_ID") or "").strip(),
+        oauth_client_secret=env.get("MS_CLIENT_SECRET") or "",
+    )
+    _check_oauth(smtp)
     return Settings(
-        smtp=SmtpSettings(
-            host=(env.get("SMTP_HOST") or "").strip(),
-            port=port,
-            security=security,
-            username=(env.get("SMTP_USERNAME") or "").strip(),
-            password=env.get("SMTP_PASSWORD") or "",
-            timeout=float(env.get("SMTP_TIMEOUT") or 20),
-        ),
+        smtp=smtp,
         from_email=from_email,
         from_name=from_name,
         reply_to=(env.get("REPLY_TO") or "").strip(),
@@ -277,14 +320,65 @@ def prepare_message(contact: Contact, template: EmailTemplate, settings: Setting
 
 
 # --------------------------------------------------------------------------- transports
+MICROSOFT_TOKEN_URL = "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
+MICROSOFT_SMTP_SCOPE = "https://outlook.office365.com/.default"
+
+
+def fetch_microsoft_token(s: SmtpSettings, opener: Callable[..., Any] = urllib.request.urlopen) -> str:
+    """An app-only access token for SMTP AUTH on Exchange Online (client credentials grant)."""
+    url = MICROSOFT_TOKEN_URL.format(tenant=urllib.parse.quote(s.oauth_tenant, safe=""))
+    data = urllib.parse.urlencode({"client_id": s.oauth_client_id, "client_secret": s.oauth_client_secret,
+                                   "scope": MICROSOFT_SMTP_SCOPE, "grant_type": "client_credentials"}).encode()
+    request = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with opener(request, timeout=s.timeout) as resp:
+            body = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode()).get("error_description", "")
+        except Exception:  # noqa: BLE001
+            detail = ""
+        raise FatalSendError(f"Microsoft sign-in refused ({exc.code}): {detail.splitlines()[0] if detail else exc.reason}") from exc
+    except (OSError, ValueError) as exc:
+        raise FatalSendError(f"Cannot reach Microsoft sign-in: {exc}") from exc
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not token:
+        raise FatalSendError("Microsoft sign-in returned no access token.")
+    return str(token)
+
+
+def login_hint(host: str, auth: str = "password") -> str:
+    """What usually fixes a refused login with this provider."""
+    host = (host or "").lower()
+    if host.endswith("gmail.com") or host.endswith("googlemail.com"):
+        return ("Gmail needs an App password, not your normal password: turn on 2-Step Verification, then "
+                "Google Account > Security > App passwords. Use your full Gmail address as the username.")
+    if host.endswith("office365.com") or host.endswith("outlook.com"):
+        if auth == "oauth2-microsoft":
+            return ("Check that the app has the SMTP.SendAsApp permission with admin consent, that its service "
+                    "principal was registered in Exchange Online and given access to this mailbox, and that "
+                    "the username is that mailbox's address.")
+        return ("Microsoft may have turned off password sign-in (basic authentication) for SMTP on this account, "
+                "or Authenticated SMTP is disabled for the mailbox. For Microsoft 365, choose the "
+                "\"Microsoft 365 (OAuth)\" provider; for Outlook.com, try an app password or a sending service.")
+    if host.endswith("yahoo.com") or host.endswith("mail.me.com") or "zoho" in host:
+        return "This provider needs an app password generated in your account's security settings."
+    if host.endswith("sendgrid.net"):
+        return "For SendGrid the username is the word apikey and the password is your API key."
+    return "Check the username and password, and that the server allows SMTP sign-in."
+
+
 class SmtpTransport:
     """One SMTP connection, reopened when the server drops it."""
 
     dry_run = False
 
-    def __init__(self, settings: SmtpSettings, smtp_factory: Callable[..., smtplib.SMTP] | None = None):
+    def __init__(self, settings: SmtpSettings, smtp_factory: Callable[..., smtplib.SMTP] | None = None,
+                 token_fetcher: Callable[[SmtpSettings], str] | None = None):
         self.settings = settings
         self._factory = smtp_factory
+        self._token_fetcher = token_fetcher or fetch_microsoft_token
         self._conn: smtplib.SMTP | None = None
 
     def _connect(self) -> smtplib.SMTP:
@@ -301,13 +395,31 @@ class SmtpTransport:
             if s.security == "starttls":
                 conn.starttls(context=context)
                 conn.ehlo()
-            if s.username:
+            if s.auth == "oauth2-microsoft":
+                token = self._token_fetcher(s)
+                xoauth2 = f"user={s.username}\x01auth=Bearer {token}\x01\x01"
+                # On failure the server sends a 334 challenge with details; the client answers with an empty line.
+                conn.auth("XOAUTH2", lambda challenge=None: xoauth2 if challenge is None else "",
+                          initial_response_ok=True)
+            elif s.username:
                 conn.login(s.username, s.password)
         except smtplib.SMTPAuthenticationError as exc:
-            raise FatalSendError(f"SMTP login refused for {s.username!r}: {exc.smtp_code} {_decode(exc.smtp_error)}") from exc
+            raise FatalSendError(f"SMTP login refused for {s.username!r}: {exc.smtp_code} {_decode(exc.smtp_error)} "
+                                 f"| {login_hint(s.host, s.auth)}") from exc
+        except FatalSendError:
+            raise
         except (OSError, smtplib.SMTPException) as exc:
             raise FatalSendError(f"Cannot connect to {s.host}:{s.port} ({s.security}): {exc}") from exc
         return conn
+
+    def check(self) -> None:
+        """Connect and sign in without sending anything. Raises FatalSendError."""
+        if self._conn is None:
+            self._conn = self._connect()
+        try:
+            self._conn.noop()
+        except (OSError, smtplib.SMTPException) as exc:
+            raise FatalSendError(f"The server dropped the connection after sign-in: {exc}") from exc
 
     def send(self, msg: EmailMessage) -> None:
         if self._conn is None:
