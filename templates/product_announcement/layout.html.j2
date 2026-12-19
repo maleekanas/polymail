@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+{#- polymail "studio" layout: one design for every language, styled by the `design:` block of template.yaml.
+    Themes: classic (logo above a card), banner (brand-colored header), card (header image), minimal (plain letter).
+    lang/dir switch per email; t.* holds the translated strings; design.* is checked by the server. -#}
+{%- set d = design -%}
+{%- set align = 'right' if dir == 'rtl' else 'left' -%}
+{%- set btn_align = align if d.button_align == 'left' else 'center' -%}
+{%- set head_align = 'center' if d.theme in ('card', 'banner') else align -%}
+{%- set radius = 0 if d.theme == 'minimal' else d.corner_radius -%}
+{%- set surface = d.background_color if d.theme == 'minimal' else d.surface_color -%}
+{%- set pad = 40 if d.theme == 'card' else 32 -%}
+{%- set font = 'font-family:' ~ d.font_stack ~ ';' -%}
+<html lang="{{ lang }}" dir="{{ dir }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<title>{{ subject }}</title>
+<style>
+  @media (max-width: 620px) {
+    .pm-pad { padding-left: 20px !important; padding-right: 20px !important; }
+    .pm-h1 { font-size: 24px !important; }
+    .pm-btn { display: block !important; text-align: center !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:{{ d.background_color }};">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">{{ preheader }}&#8204;&nbsp;&#8204;&nbsp;&#8204;&nbsp;</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{ d.background_color }};">
+  <tr>
+    <td align="center" style="padding:{{ '32px 12px' if d.theme != 'minimal' else '24px 12px' }};">
+
+      {%- if d.logo_url and d.theme in ('classic', 'card', 'minimal') %}
+      <table role="presentation" width="{{ d.content_width }}" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:{{ d.content_width }}px;">
+        <tr>
+          <td class="pm-pad" align="{{ align if d.theme == 'minimal' else 'center' }}" style="padding:0 {{ pad }}px 20px;">
+            <img src="{{ d.logo_url }}" width="{{ d.logo_width }}" alt="{{ sender_company or from_name or '' }}" style="display:block;width:{{ d.logo_width }}px;max-width:100%;height:auto;border:0;">
+          </td>
+        </tr>
+      </table>
+      {%- endif %}
+
+      <table role="presentation" width="{{ d.content_width }}" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:{{ d.content_width }}px;background:{{ surface }};border-radius:{{ radius }}px;{{ 'border:1px solid #e5e7eb;' if d.theme == 'classic' else '' }}overflow:hidden;">
+
+        {%- if d.theme == 'banner' %}
+        <tr>
+          <td class="pm-pad" align="center" style="background:{{ d.brand_color }};padding:32px {{ pad }}px;text-align:center;">
+            {%- if d.logo_url %}
+            <img src="{{ d.logo_url }}" width="{{ d.logo_width }}" alt="{{ sender_company or from_name or '' }}" style="display:block;margin:0 auto{{ ' 18px' if t.headline else '' }};width:{{ d.logo_width }}px;max-width:100%;height:auto;border:0;">
+            {%- endif %}
+            {%- if t.headline %}
+            <h1 class="pm-h1" dir="{{ dir }}" style="margin:0;{{ font }}font-size:28px;line-height:1.25;font-weight:700;color:{{ d.on_brand_color }};">{{ t.headline }}</h1>
+            {%- endif %}
+          </td>
+        </tr>
+        {%- endif %}
+
+        {%- if d.header_image_url and d.theme in ('card', 'classic', 'banner') %}
+        <tr>
+          <td style="padding:0;line-height:0;">
+            <img src="{{ d.header_image_url }}" width="{{ d.content_width }}" alt="" style="display:block;width:100%;max-width:{{ d.content_width }}px;height:auto;border:0;">
+          </td>
+        </tr>
+        {%- endif %}
+
+        <tr>
+          <td class="pm-pad" dir="{{ dir }}" style="padding:{{ pad }}px {{ pad }}px 8px;{{ font }}font-size:{{ d.font_size }}px;line-height:1.65;color:{{ d.text_color }};text-align:{{ align }};">
+            {%- if t.headline and d.theme != 'banner' %}
+            <h1 class="pm-h1" style="margin:0 0 20px;{{ font }}font-size:28px;line-height:1.25;font-weight:700;color:{{ d.text_color }};text-align:{{ head_align }};">{{ t.headline }}</h1>
+            {%- endif %}
+            {%- if t.greeting %}
+            <p style="margin:0 0 16px;">{{ t.greeting }}</p>
+            {%- endif %}
+            {{ t.body | paragraphs("margin:0 0 16px;") }}
+          </td>
+        </tr>
+
+        {%- if cta_url and t.cta_label %}
+        <tr>
+          <td class="pm-pad" dir="{{ dir }}" align="{{ btn_align }}" style="padding:8px {{ pad }}px 24px;text-align:{{ btn_align }};">
+            {%- if d.button_style == 'outline' %}
+            <a class="pm-btn" href="{{ cta_url }}" style="display:inline-block;background:transparent;color:{{ d.brand_color }};border:2px solid {{ d.brand_color }};text-decoration:none;{{ font }}font-size:{{ d.font_size }}px;font-weight:700;line-height:1.2;padding:11px 24px;border-radius:6px;">{{ t.cta_label }}</a>
+            {%- else %}
+            <a class="pm-btn" href="{{ cta_url }}" style="display:inline-block;background:{{ d.brand_color }};color:{{ d.on_brand_color }};text-decoration:none;{{ font }}font-size:{{ d.font_size }}px;font-weight:700;line-height:1.2;padding:13px 26px;border-radius:{{ d.button_radius }}px;">{{ t.cta_label }}</a>
+            {%- endif %}
+          </td>
+        </tr>
+        {%- endif %}
+
+        {%- if d.show_signature or t.ps %}
+        <tr>
+          <td class="pm-pad" dir="{{ dir }}" style="padding:0 {{ pad }}px {{ pad }}px;{{ font }}font-size:{{ d.font_size }}px;line-height:1.65;color:{{ d.text_color }};text-align:{{ align }};">
+            {%- if d.show_signature %}
+            <p style="margin:0;">{% if t.signoff %}{{ t.signoff }}<br>{% endif %}
+            <strong>{{ from_name }}</strong>{% if sender_title %}<br><span style="color:{{ d.muted_color }};">{{ sender_title }}</span>{% endif %}
+            {%- if sender_company %}<br>{{ sender_company }}{% endif %}{% if sender_phone %}<br><span style="color:{{ d.muted_color }};">{{ sender_phone }}</span>{% endif %}</p>
+            {%- endif %}
+            {%- if t.ps %}
+            <p style="margin:{{ '20px' if d.show_signature else '0' }} 0 0;color:{{ d.muted_color }};">{{ t.ps }}</p>
+            {%- endif %}
+          </td>
+        </tr>
+        {%- endif %}
+      </table>
+
+      <table role="presentation" width="{{ d.content_width }}" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:{{ d.content_width }}px;">
+        <tr>
+          <td class="pm-pad" dir="{{ dir }}" style="padding:20px {{ pad }}px;{{ font }}font-size:12px;line-height:1.55;color:{{ d.muted_color }};text-align:{{ 'center' if d.theme in ('card', 'banner') else align }};">
+            {%- if t.footer_reason %}
+            <p style="margin:0 0 8px;">{{ t.footer_reason }}</p>
+            {%- endif %}
+            <p style="margin:0 0 8px;">{{ sender_company }}{% if sender_company and sender_address %} · {% endif %}{{ sender_address or '' }}</p>
+            {%- if unsubscribe_url %}
+            <p style="margin:0;"><a href="{{ unsubscribe_url }}" style="color:{{ d.muted_color }};text-decoration:underline;">{{ t.unsubscribe_label or 'Unsubscribe' }}</a></p>
+            {%- endif %}
+          </td>
+        </tr>
+      </table>
+
+    </td>
+  </tr>
+</table>
+</body>
+</html>

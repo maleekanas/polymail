@@ -99,6 +99,32 @@ and `inspect` lists such gaps. Strings can use any variable and Jinja logic:
 `"{% if first_name %}Hi {{ first_name }},{% else %}Hello,{% endif %}"`. Contact data is
 HTML-escaped; HTML written in a translation is kept.
 
+### Design and starter templates
+
+The built-in layout reads an optional `design:` block, so the look can change without touching HTML:
+
+```yaml
+design:
+  theme: banner            # classic, banner, card or minimal
+  brand_color: "#4f46e5"   # buttons, banner and links
+  background_color: "#eef2ff"
+  font: helvetica          # system, arial, helvetica, verdana, trebuchet, tahoma, georgia, times
+  logo_url: https://yourcompany.com/logo.png
+  header_image_url: ""     # https:// only
+  button_style: pill       # rounded, pill, square or outline
+  button_align: center     # left or center
+  show_signature: true
+```
+
+Every value is checked (colours must be `#rrggbb`, images `https://`, sizes are kept in range),
+and anything else falls back to the default. Two optional texts are used too: `headline` (a big
+title) and `ps` (a line after the signature).
+
+Starter templates, each in English, French, Spanish and German (the prospect introduction also
+in Brazilian Portuguese and Arabic): `prospect_intro`, `product_announcement`, `event_invitation`
+and `follow_up`. They all share the same `layout.html.j2` and `layout.txt.j2`; a test checks that
+the copies stay identical.
+
 ## Sending safely
 
 - **Resumable:** every result is written to `logs/<campaign>.csv` straight away. If a run stops
@@ -120,9 +146,21 @@ personal mailbox: it is just a different `smtp:` block in `config.yaml`.
 
 ## Web interface (GitHub + Vercel)
 
-The same tool as a password-protected website: upload contact files, edit the template and its
-translations in the browser, preview every language, send yourself a test, then send the campaign
-with a progress bar, pause/continue and a downloadable log.
+The same tool as a password-protected website. Signed out, it shows a landing page with the sign-in
+form. Signed in, a sidebar leads through the four steps:
+
+- **Overview:** a checklist of what is done (sender, contacts, template, sending) and setup notes.
+- **Sender:** From address and SMTP server, with presets for common providers.
+- **Contacts:** drop files to import them; see the language plan and search the contacts.
+- **Template studio:** start from a starter template; write each language side by side (missing
+  texts fall back to the default language and are flagged); insert variables with one click;
+  set the theme, colours, fonts, logo and button in the Design tab; or edit the files in the Code
+  tab. The preview updates as you type, on desktop or mobile, in any language and for any
+  imported contact, and you can send yourself a test. Templates can be exported and imported as
+  files.
+- **Send:** dry run, then send with a progress bar, pause/continue and a downloadable log.
+
+Light and dark themes follow the system setting, or choose one in the sidebar.
 
 ```
 browser (public/)                         Vercel function (app.py -> polymail/web.py)

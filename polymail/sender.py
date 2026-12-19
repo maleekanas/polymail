@@ -221,7 +221,7 @@ def settings_from_env(env: Mapping[str, str] | None = None, campaign_id: str = "
     except ValueError as exc:
         raise ConfigError(f"SMTP_PORT, RATE_PER_MINUTE and MAX_RETRIES must be numbers ({exc}).") from exc
     from_name = (env.get("FROM_NAME") or "").strip()
-    sender_vars = {k[len("SENDER_"):].lower(): v for k, v in env.items() if k.startswith("SENDER_") and v}
+    sender_vars = {k.lower(): v for k, v in env.items() if k.startswith("SENDER_") and v}  # SENDER_PHONE -> sender_phone
     smtp = SmtpSettings(
         host=(env.get("SMTP_HOST") or "").strip(),
         port=port,

@@ -9,6 +9,7 @@
 # - Have a native speaker review each language before a real campaign.
 
 name: Prospect introduction
+description: A short, personal first email to a prospect that asks for a call.
 default_language: en
 
 # Values used when neither the contact file nor config.yaml provides them.
@@ -16,6 +17,15 @@ defaults:
   product_name: Acme Analytics
   meeting_length: 15
   cta_url: https://yourcompany.com/book-a-call
+
+# The look of the email: edit it in the template studio's Design panel.
+design:
+  theme: classic
+  brand_color: "#2563eb"
+  font: system
+  button_style: rounded
+  button_align: left
+  show_signature: true
 
 translations:
   en:

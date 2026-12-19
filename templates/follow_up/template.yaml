@@ -1,0 +1,71 @@
+# A short, plain follow-up that reads like a personal email.
+name: Follow-up
+description: A short, plain-looking follow-up to a previous email. Reads like a personal message.
+default_language: en
+
+# Add a "topic" column to your contact file to name what you are following up on.
+defaults:
+  cta_url: https://yourcompany.com/book-a-call
+
+design:
+  theme: minimal
+  brand_color: "#111827"
+  background_color: "#ffffff"
+  font: arial
+  font_size: 15
+  button_style: outline
+  button_align: left
+  show_signature: true
+
+translations:
+  en:
+    subject: "Quick follow-up{% if topic %} on {{ topic }}{% endif %}"
+    preheader: "Just bringing this back to the top of your inbox."
+    greeting: "{% if first_name %}Hi {{ first_name }},{% else %}Hi,{% endif %}"
+    body: |
+      I wanted to follow up on {{ topic or 'my last email' }}. I know inboxes get busy.
+
+      If now isn't a good time, just let me know and I won't follow up again. Otherwise, you can pick a slot that suits you below.
+    cta_label: "Pick a time"
+    signoff: "Thanks,"
+    footer_reason: ""
+    unsubscribe_label: "Don't email me again"
+
+  fr:
+    subject: "Petit suivi{% if topic %} : {{ topic }}{% endif %}"
+    preheader: "Je remonte simplement ce message dans votre boîte."
+    greeting: "{% if first_name %}Bonjour {{ first_name }},{% else %}Bonjour,{% endif %}"
+    body: |
+      Je me permets de revenir vers vous au sujet de {{ topic or 'mon dernier e-mail' }}. Je sais que les boîtes de réception débordent.
+
+      Si ce n'est pas le bon moment, dites-le-moi et je ne vous relancerai plus. Sinon, vous pouvez choisir un créneau ci-dessous.
+    cta_label: "Choisir un créneau"
+    signoff: "Merci,"
+    footer_reason: ""
+    unsubscribe_label: "Ne plus m'écrire"
+
+  es:
+    subject: "Un breve seguimiento{% if topic %}: {{ topic }}{% endif %}"
+    preheader: "Solo para que este mensaje vuelva a estar arriba en su bandeja."
+    greeting: "{% if first_name %}Hola, {{ first_name }}:{% else %}Hola:{% endif %}"
+    body: |
+      Quería retomar {{ topic or 'mi último correo' }}. Sé que la bandeja de entrada se llena rápido.
+
+      Si no es buen momento, dígamelo y no volveré a escribirle. Si le interesa, puede elegir un horario a continuación.
+    cta_label: "Elegir un horario"
+    signoff: "Gracias,"
+    footer_reason: ""
+    unsubscribe_label: "No volver a escribirme"
+
+  de:
+    subject: "Kurze Nachfrage{% if topic %}: {{ topic }}{% endif %}"
+    preheader: "Ich hole diese Nachricht nur kurz wieder nach oben."
+    greeting: "{% if first_name and last_name %}Guten Tag {{ first_name }} {{ last_name }},{% else %}Guten Tag,{% endif %}"
+    body: |
+      ich wollte noch einmal an {{ topic or 'meine letzte E-Mail' }} anknüpfen. Ich weiß, wie voll Postfächer sein können.
+
+      Wenn es gerade nicht passt, sagen Sie mir kurz Bescheid, dann melde ich mich nicht mehr. Ansonsten können Sie unten einen Termin wählen.
+    cta_label: "Termin wählen"
+    signoff: "Danke und viele Grüße"
+    footer_reason: ""
+    unsubscribe_label: "Keine weiteren E-Mails"

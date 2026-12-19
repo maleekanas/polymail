@@ -1,0 +1,20 @@
+{% if t.headline %}{{ t.headline }}
+
+{% endif %}{% if t.greeting %}{{ t.greeting }}
+
+{% endif %}{{ t.body }}
+
+{% if cta_url and t.cta_label %}{{ t.cta_label }}: {{ cta_url }}{% endif %}
+
+{% if design.show_signature %}{% if t.signoff %}{{ t.signoff }}
+{% endif %}{{ from_name }}{% if sender_title %}
+{{ sender_title }}{% endif %}{% if sender_company %}
+{{ sender_company }}{% endif %}{% if sender_phone %}
+{{ sender_phone }}{% endif %}{% endif %}
+{% if t.ps %}
+{{ t.ps }}
+{% endif %}
+--
+{% if t.footer_reason %}{{ t.footer_reason }}
+{% endif %}{{ sender_company }}{% if sender_company and sender_address %} · {% endif %}{{ sender_address or '' }}
+{% if unsubscribe_url %}{{ t.unsubscribe_label or 'Unsubscribe' }}: {{ unsubscribe_url }}{% endif %}

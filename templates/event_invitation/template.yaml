@@ -1,0 +1,89 @@
+# Invitation to a webinar, meetup or event, on a card with an optional header image.
+name: Event invitation
+description: Invite contacts to a webinar or event, with the date, place and a registration button.
+default_language: en
+
+defaults:
+  event_name: Data Leaders Breakfast
+  event_date: 2026-03-12 · 09:00 CET
+  event_place: Zoom
+  cta_url: https://yourcompany.com/register
+
+design:
+  theme: card
+  brand_color: "#0f766e"
+  background_color: "#ecfdf5"
+  font: georgia
+  button_style: rounded
+  button_align: center
+  corner_radius: 16
+  show_signature: true
+
+translations:
+  en:
+    subject: "You're invited: {{ event_name }}"
+    preheader: "{{ event_date }} · {{ event_place }}"
+    headline: "{{ event_name }}"
+    greeting: "{% if first_name %}Dear {{ first_name }},{% else %}Hello,{% endif %}"
+    body: |
+      We would be delighted to welcome you{% if company %} and your colleagues at {{ company }}{% endif %} to <strong>{{ event_name }}</strong>.
+
+      <strong>When:</strong> {{ event_date }}
+      <strong>Where:</strong> {{ event_place }}
+
+      Seats are limited, so please register soon.
+    cta_label: "Save my seat"
+    signoff: "Looking forward to seeing you,"
+    footer_reason: "You are receiving this invitation because of your interest in our events."
+    unsubscribe_label: "Unsubscribe"
+
+  fr:
+    subject: "Invitation : {{ event_name }}"
+    preheader: "{{ event_date }} · {{ event_place }}"
+    headline: "{{ event_name }}"
+    greeting: "{% if first_name %}Bonjour {{ first_name }},{% else %}Bonjour,{% endif %}"
+    body: |
+      Nous serions ravis de vous accueillir{% if company %}, vous et vos collègues de {{ company }},{% endif %} à <strong>{{ event_name }}</strong>.
+
+      <strong>Quand :</strong> {{ event_date }}
+      <strong>Où :</strong> {{ event_place }}
+
+      Les places sont limitées : inscrivez-vous dès maintenant.
+    cta_label: "Réserver ma place"
+    signoff: "Au plaisir de vous y voir,"
+    footer_reason: "Vous recevez cette invitation en raison de votre intérêt pour nos événements."
+    unsubscribe_label: "Se désabonner"
+
+  es:
+    subject: "Invitación: {{ event_name }}"
+    preheader: "{{ event_date }} · {{ event_place }}"
+    headline: "{{ event_name }}"
+    greeting: "{% if first_name %}Estimado/a {{ first_name }}:{% else %}Hola:{% endif %}"
+    body: |
+      Nos encantaría contar con usted{% if company %} y sus colegas de {{ company }}{% endif %} en <strong>{{ event_name }}</strong>.
+
+      <strong>Cuándo:</strong> {{ event_date }}
+      <strong>Dónde:</strong> {{ event_place }}
+
+      Las plazas son limitadas, así que le recomendamos inscribirse pronto.
+    cta_label: "Reservar mi plaza"
+    signoff: "Esperamos verle allí,"
+    footer_reason: "Recibe esta invitación por su interés en nuestros eventos."
+    unsubscribe_label: "Darse de baja"
+
+  de:
+    subject: "Einladung: {{ event_name }}"
+    preheader: "{{ event_date }} · {{ event_place }}"
+    headline: "{{ event_name }}"
+    greeting: "{% if first_name and last_name %}Guten Tag {{ first_name }} {{ last_name }},{% else %}Guten Tag,{% endif %}"
+    body: |
+      wir würden uns freuen, Sie{% if company %} und Ihre Kolleginnen und Kollegen von {{ company }}{% endif %} bei <strong>{{ event_name }}</strong> begrüßen zu dürfen.
+
+      <strong>Wann:</strong> {{ event_date }}
+      <strong>Wo:</strong> {{ event_place }}
+
+      Die Plätze sind begrenzt, melden Sie sich daher bitte bald an.
+    cta_label: "Platz reservieren"
+    signoff: "Wir freuen uns auf Sie"
+    footer_reason: "Sie erhalten diese Einladung aufgrund Ihres Interesses an unseren Veranstaltungen."
+    unsubscribe_label: "Abmelden"

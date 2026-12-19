@@ -1,20 +1,26 @@
-// polymail web interface. No framework, no build step.
-// Everything that comes from contact files is inserted with textContent, never innerHTML.
+// Polymail web interface. No framework, no build step.
+// Everything that comes from contact files or templates is inserted with textContent, never innerHTML.
 "use strict";
 
-const $ = (sel) => document.querySelector(sel);
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const LOG_FIELDS = ["timestamp", "campaign", "email", "language", "language_reason", "status",
   "attempts", "message_id", "error", "source"];
 
 const state = {
   config: null,
   template: { yaml: "", html: "", text: "" },
+  model: null,          // template.yaml as an object, edited by the studio
+  info: null,           // last /api/template/check answer
+  lang: "",             // language open in the Content tab
   activeFile: "yaml",
-  languages: [],
   contacts: [],
-  log: [],            // rows of the current campaign
+  columns: [],          // extra columns of the imported files
+  log: [],              // rows of the current campaign
   sending: false,
   pauseRequested: false,
+  lastField: null,      // the text field a variable chip inserts into
+  device: "desktop",
 };
 
 // ------------------------------------------------------------------ helpers
@@ -47,30 +53,76 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
-
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
 function setText(sel, text) { $(sel).textContent = text || ""; }
-
 function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 }
 function load(key, fallback) {
   try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
 }
-
 function busy(button, on, label) {
-  if (on) { button.dataset.label = button.textContent; button.textContent = label || "Working…"; button.disabled = true; }
-  else { button.textContent = button.dataset.label || button.textContent; button.disabled = false; }
+  if (on) { button.dataset.html = button.innerHTML; button.textContent = label || "Working…"; button.disabled = true; }
+  else { if (button.dataset.html !== undefined) button.innerHTML = button.dataset.html; button.disabled = false; }
 }
-
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+function toast(message, kind) {
+  const t = el("div", message, "toast " + (kind || ""));
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), kind === "bad" ? 7000 : 3800);
+}
+function status(sel, text, kind) {
+  const s = $(sel);
+  s.textContent = text || ""; s.className = "small status " + (kind || "");
+}
+function download(name, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = el("a"); a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lower = (s) => String(s || "").trim().toLowerCase();
+const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + "s")}`;
 
-// ------------------------------------------------------------------ sign in
-function showLogin(message) {
-  $("#app-view").hidden = true; $("#who").hidden = true; $("#login-view").hidden = false;
-  setText("#login-error", message || "");
-  $("#password").focus();
+let languageNames = null;
+try { languageNames = new Intl.DisplayNames(["en"], { type: "language" }); } catch { /* old browser */ }
+function langName(code) {
+  try { return (languageNames && languageNames.of(code)) || code; } catch { return code; }
 }
+
+// ------------------------------------------------------------------ theme (light / dark)
+const THEME_KEY = "polymail:theme";
+function applyTheme(mode) {
+  if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
+  else delete document.documentElement.dataset.theme;
+  setText("#theme-label", `Theme: ${mode || "auto"}`);
+}
+applyTheme(load(THEME_KEY, ""));
+$("#theme-toggle").addEventListener("click", () => {
+  const next = { "": "light", light: "dark", dark: "" }[load(THEME_KEY, "")] ?? "";
+  store(THEME_KEY, next); applyTheme(next);
+});
+
+// ------------------------------------------------------------------ sign in and navigation
+function showLogin(message) {
+  $("#app").hidden = true; $("#landing").hidden = false;
+  document.title = "Polymail · Multilingual email campaigns";
+  setText("#login-error", message || "");
+}
+
+function focusSignin() {
+  setTimeout(() => $("#password").focus({ preventScroll: true }), 350);
+}
+$$(".js-signin").forEach((a) => a.addEventListener("click", focusSignin));
 
 async function boot() {
   try {
@@ -94,45 +146,71 @@ $("#login-form").addEventListener("submit", async (e) => {
   try {
     await api("/api/login", { method: "POST", json: { password: $("#password").value } });
     $("#password").value = "";
+    setText("#login-error", "");
     await startApp();
   } catch (err) {
     setText("#login-error", err.message);
+    const card = $("#login-form");
+    card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
   } finally { busy(button, false); }
 });
 
 $("#logout").addEventListener("click", async () => {
-  try { await api("/api/logout", { method: "POST" }); } finally { showLogin(); }
+  try { await api("/api/logout", { method: "POST" }); } finally { showLogin(); history.replaceState(null, "", "#top"); window.scrollTo(0, 0); }
 });
 
+const VIEWS = {
+  overview: ["Overview", "Your campaign at a glance."],
+  sender: ["Sender", "Who the emails come from and the email server that sends them."],
+  contacts: ["Contacts", "Import the people to email. Each one gets the best language of your template."],
+  studio: ["Template studio", "Write every language, design the email and check it live."],
+  send: ["Send", "Dry-run, then send in batches. You can pause and continue at any time."],
+};
+
+function route() {
+  if ($("#app").hidden) return;
+  let name = location.hash.slice(1);
+  if (!VIEWS[name]) name = "overview";
+  $$(".view").forEach((v) => { v.hidden = v.dataset.view !== name; });
+  $$(".side-nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === name));
+  setText("#page-title", VIEWS[name][0]);
+  setText("#page-sub", VIEWS[name][1]);
+  document.title = `${VIEWS[name][0]} · Polymail`;
+  $("#app").classList.remove("nav-open");
+  if (name === "studio") refreshPreview();
+  if (name === "overview") refreshOverview();
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+$("#menu-btn").addEventListener("click", () => $("#app").classList.toggle("nav-open"));
+$("#scrim").addEventListener("click", () => $("#app").classList.remove("nav-open"));
+
 async function startApp() {
-  $("#login-view").hidden = true; $("#app-view").hidden = false; $("#who").hidden = false;
+  $("#landing").hidden = true; $("#app").hidden = false;
   applyConfig(await api("/api/config"), true);
 
   const saved = load("polymail:template", null);
   if (saved && (saved.yaml || saved.html)) { state.template = saved; }
   else { state.template = await api("/api/template/default"); }
-  showFile("yaml");
+  await parseYaml(true);
   $("#suppression").value = load("polymail:suppression", "");
   $("#guess-domain").checked = !!load("polymail:options", {}).guess_from_domain;
-  const campaign = load("polymail:campaign", "") || `campaign-${new Date().toISOString().slice(0, 10)}`;
-  $("#campaign").value = campaign;
+  $("#campaign").value = load("polymail:campaign", "") || `campaign-${new Date().toISOString().slice(0, 10)}`;
   loadCampaignLog();
+  if (!VIEWS[location.hash.slice(1)]) history.replaceState(null, "", "#overview");
+  route();
   checkTemplate(true);
 }
 
 function applyConfig(c, fillForm) {
   if (c.saved_unreadable) storeSenderToken("", false);  // made with an old SECRET_KEY: ask for the settings again
   state.config = c;
-  const ready = !!(c.sender && c.smtp && c.smtp.host);
+  const ready = senderReady();
   const line = $("#sender-line");
-  line.textContent = c.sender ? `From ${c.sender.from_name ? c.sender.from_name + " · " : ""}${c.sender.from_email}`
-    + (c.smtp && c.smtp.host ? ` via ${c.smtp.host}` : " · no SMTP server") : "Sender not configured: set it up";
+  line.textContent = c.sender ? `${c.sender.from_name ? c.sender.from_name + " · " : ""}${c.sender.from_email}`
+    + (c.smtp && c.smtp.host ? ` via ${c.smtp.host}` : " · no SMTP server") : "Sender not set up";
   line.classList.toggle("missing", !ready);
-  setText("#sender-summary", ready ? `${c.sender.from_email} via ${c.smtp.host}` : "not set up yet");
-  if (fillForm) {
-    fillSenderForm(c.setup);
-    if (!ready) $("#step-sender").open = true;
-  }
+  if (fillForm) fillSenderForm(c.setup);
   setText("#max-upload", c.max_upload_mb);
   setText("#rate-line", `Sends ${c.rate_per_minute} emails a minute, ${c.batch_size} per request.`);
   $("#load-unsubscribed").hidden = !(c.unsubscribe && c.unsubscribe.mode === "kv");
@@ -145,6 +223,55 @@ function applyConfig(c, fillForm) {
     box.append(ul);
     box.hidden = false;
   } else { box.hidden = true; }
+  refreshOverview();
+}
+function senderReady() {
+  const c = state.config;
+  return !!(c && c.sender && c.smtp && c.smtp.host);
+}
+
+// ------------------------------------------------------------------ overview and badges
+function badge(sel, text, kind) {
+  const b = $(sel);
+  b.textContent = text || ""; b.className = "badge " + (kind || "");
+}
+function card(sel, done, text, go) {
+  const c = $(sel);
+  c.classList.toggle("done", !!done);
+  $("p", c).textContent = text;
+  if (go) $(".go", c).textContent = go;
+}
+function refreshOverview() {
+  if (!state.config) return;
+  const c = state.config;
+  const sender = senderReady();
+  card("#ov-sender", sender, sender ? `${c.sender.from_email} via ${c.smtp.host}`
+    : (c.sender ? "Add the email server (SMTP) that sends your emails." : "Add your From address and email server."),
+  sender ? "Edit →" : "Set up →");
+  badge("#nav-sender", sender ? "✓" : "set up", sender ? "ok" : "todo");
+
+  const langs = new Set(state.contacts.map((x) => x.chosen));
+  card("#ov-contacts", state.contacts.length > 0, state.contacts.length
+    ? `${plural(state.contacts.length, "contact")} in ${plural(langs.size, "language")}.` : "Import a CSV, Excel or vCard file.",
+  state.contacts.length ? "Review →" : "Import →");
+  badge("#nav-contacts", state.contacts.length ? String(state.contacts.length) : "");
+
+  const m = state.model;
+  const tplOk = !!(state.info && m);
+  card("#ov-studio", tplOk, m ? `${m.name || "Untitled template"} · ${plural(Object.keys(m.translations).length, "language")}`
+    + (state.info && state.info.problems.length ? ` · ${plural(state.info.problems.length, "note")}` : "") : "Choose a template.");
+  badge("#nav-studio", m ? String(Object.keys(m.translations).length) : "");
+
+  const sent = sentSet().size;
+  const remaining = remainingCount();
+  const finished = state.contacts.length > 0 && remaining === 0 && sent > 0;
+  card("#ov-send", finished, sent ? `${sent} sent in “${campaignName()}”${remaining ? `, ${remaining} to go` : ""}.`
+    : "Run a dry run, then send for real.", finished ? "See the log →" : "Go to sending →");
+  badge("#nav-send", sent ? String(sent) : "");
+
+  const done = [sender, state.contacts.length > 0, tplOk, finished].filter(Boolean).length;
+  setText("#ring-text", `${done}/4`);
+  $("#ring-fg").style.strokeDasharray = `${done * 25} 100`;
 }
 
 // ------------------------------------------------------------------ sender settings
@@ -236,7 +363,7 @@ function initSenderForm() {
     const port = field("smtp_port");
     if (!port.value || port.value === "587" || port.value === "465") port.value = field("smtp_security").value === "ssl" ? "465" : "587";
   });
-  $("#sender-line").addEventListener("click", () => { $("#step-sender").open = true; $("#step-sender").scrollIntoView({ behavior: "smooth" }); });
+  $("#sender-line").addEventListener("click", () => { location.hash = "#sender"; });
   $("#sender-remember").checked = (() => { try { return !sessionStorage.getItem(SENDER_KEY); } catch { return true; } })();
 }
 
@@ -324,24 +451,20 @@ function senderProfile() {
   return data;
 }
 
-function senderStatus(text, kind) {
-  const s = $("#sender-status");
-  s.textContent = text || ""; s.className = kind || "";
-}
-
 $("#sender-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const button = e.submitter || $("#sender-form button.primary");
-  setText("#sender-error", ""); senderStatus("");
+  const button = e.submitter || $("#sender-form button.btn-primary");
+  setText("#sender-error", ""); status("#sender-status", "");
   busy(button, true, "Saving…");
   try {
     const r = await api("/api/sender", { method: "POST", json: { profile: senderProfile() } });
     storeSenderToken(r.token, $("#sender-remember").checked);
     applyConfig(r.config, true);
-    $("#step-sender").open = true;
-    const ready = r.config.sender && r.config.smtp && r.config.smtp.host;
-    senderStatus(ready ? "Saved. Use Test connection, then send yourself a test email in step 3."
+    const ready = senderReady();
+    status("#sender-status", ready ? "Saved. Next: send yourself a test from the Template studio."
       : "Saved. Add the missing details listed at the top before sending.", ready ? "ok" : "warn");
+    toast(ready ? "Sender settings saved" : "Saved, but some details are missing", ready ? "" : "warn");
+    refreshPreview();
   } catch (err) {
     setText("#sender-error", err.message);
   } finally { busy(button, false); }
@@ -349,11 +472,11 @@ $("#sender-form").addEventListener("submit", async (e) => {
 
 $("#sender-verify").addEventListener("click", async (e) => {
   const button = e.currentTarget;
-  setText("#sender-error", ""); senderStatus("");
+  setText("#sender-error", ""); status("#sender-status", "");
   busy(button, true, "Connecting…");
   try {
     const r = await api("/api/sender/verify", { method: "POST", json: { profile: senderProfile() } });
-    senderStatus(r.message + (r.warning ? " Note: " + r.warning : "") + " Click Save to keep these settings.", r.warning ? "warn" : "ok");
+    status("#sender-status", r.message + (r.warning ? " Note: " + r.warning : "") + " Click Save settings to keep them.", r.warning ? "warn" : "ok");
   } catch (err) {
     setText("#sender-error", err.message.replace(" | ", "\n\n"));
   } finally { busy(button, false); }
@@ -364,73 +487,19 @@ $("#sender-forget").addEventListener("click", async () => {
   storeSenderToken("", false);
   setText("#sender-error", "");
   applyConfig(await api("/api/config"), true);
-  senderStatus("Forgotten. Settings from the Vercel environment variables, if any, are used.", "warn");
+  status("#sender-status", "Forgotten. Settings from the Vercel environment variables, if any, are used.", "warn");
 });
 
 initSenderForm();
 
-// ------------------------------------------------------------------ template editor
-function showFile(name) {
-  state.activeFile = name;
-  document.querySelectorAll("#step-template .tab").forEach((t) => t.classList.toggle("active", t.dataset.file === name));
-  $("#editor").value = state.template[name] || "";
-}
+// ------------------------------------------------------------------ contacts
+const STANDARD_COLUMNS = new Set(["email", "first_name", "last_name", "full_name", "company", "country", "title",
+  "language", "source", "chosen", "reason"]);
 
-document.querySelectorAll("#step-template .tab").forEach((tab) =>
-  tab.addEventListener("click", () => showFile(tab.dataset.file)));
-
-let saveTimer;
-$("#editor").addEventListener("input", () => {
-  state.template[state.activeFile] = $("#editor").value;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    setText("#template-status", store("polymail:template", state.template) ? "Saved in this browser." : "Too large to save in this browser.");
-  }, 400);
-});
-
-$("#reset-template").addEventListener("click", async () => {
-  if (!confirm("Replace your edited template with the built-in one?")) return;
-  state.template = await api("/api/template/default");
-  localStorage.removeItem("polymail:template");
-  showFile(state.activeFile);
-  checkTemplate();
-});
-
-function options() { return { guess_from_domain: $("#guess-domain").checked }; }
-
-async function checkTemplate(quiet) {
-  const list = $("#template-problems");
-  list.replaceChildren();
-  try {
-    const info = await api("/api/template/check", { method: "POST", json: { template: state.template, options: options() } });
-    state.languages = info.languages;
-    fillSelect($("#preview-lang"), info.languages, "as chosen for the contact");
-    setText("#template-status", `${info.name}: ${info.languages.length} languages (${info.languages.join(", ")}), default ${info.default_language}.`);
-    info.problems.forEach((p) => list.append(el("li", p, "warn")));
-    if (!info.problems.length && !quiet) list.append(el("li", "No problems found.", "ok"));
-  } catch (err) {
-    setText("#template-status", "");
-    list.append(el("li", err.message, "bad"));
-  }
-}
-$("#check-template").addEventListener("click", () => checkTemplate(false));
-$("#guess-domain").addEventListener("change", () => store("polymail:options", options()));
-
-function fillSelect(select, values, emptyLabel) {
-  const current = select.value;
-  select.replaceChildren(el("option", emptyLabel));
-  select.firstChild.value = "";
-  values.forEach((v) => { const o = el("option", v); o.value = v; select.append(o); });
-  if (values.includes(current)) select.value = current;
-}
-
-// ------------------------------------------------------------------ import
-$("#import-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const button = e.submitter || $("#import-form button");
+async function importFiles() {
   setText("#import-error", "");
   const files = $("#files").files;
-  if (!files.length) return;
+  if (!files.length) { setText("#import-error", "Choose at least one contact file."); return; }
   const total = [...files].reduce((n, f) => n + f.size, 0);
   const limit = (state.config ? state.config.max_upload_mb : 4) * 1024 * 1024;
   if (total > limit) {
@@ -442,14 +511,32 @@ $("#import-form").addEventListener("submit", async (e) => {
   form.append("sheet", $("#sheet").value.trim());
   form.append("guess_from_domain", $("#guess-domain").checked ? "1" : "0");
   for (const k of ["yaml", "html", "text"]) form.append(`template_${k}`, state.template[k] || "");
+  const button = $("#import-form button[type=submit]");
   busy(button, true, "Importing…");
   try {
     const result = await api("/api/inspect", { method: "POST", form });
     state.contacts = result.contacts;
     renderImport(result);
+    toast(`${plural(result.contacts.length, "contact")} imported`);
   } catch (err) {
     setText("#import-error", err.message);
   } finally { busy(button, false); }
+}
+
+$("#import-form").addEventListener("submit", (e) => { e.preventDefault(); importFiles(); });
+$("#files").addEventListener("change", () => {
+  setText("#file-names", [...$("#files").files].map((f) => f.name).join(", "));
+  if ($("#files").files.length) importFiles();
+});
+const dropzone = $("#import-form");
+["dragenter", "dragover"].forEach((t) => dropzone.addEventListener(t, (e) => { e.preventDefault(); dropzone.classList.add("over"); }));
+["dragleave", "drop"].forEach((t) => dropzone.addEventListener(t, () => dropzone.classList.remove("over")));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+  $("#files").files = e.dataTransfer.files;
+  setText("#file-names", [...e.dataTransfer.files].map((f) => f.name).join(", "));
+  importFiles();
 });
 
 function stat(label, value, cls) {
@@ -461,51 +548,640 @@ function stat(label, value, cls) {
 function renderImport(result) {
   $("#import-result").hidden = false;
   $("#import-stats").replaceChildren(
-    stat("contacts", result.contacts.length),
-    stat("rejected", result.rejected.length, result.rejected.length ? "warn" : ""),
+    stat("contacts", result.contacts.length, "good"),
+    stat("rejected rows", result.rejected.length, result.rejected.length ? "warn" : ""),
     stat("duplicates merged", result.merged_duplicates),
     stat("languages", Object.keys(result.plan).length));
   const plan = $("#plan");
   plan.replaceChildren();
-  Object.entries(result.plan).forEach(([lang, n]) => plan.append(el("span", `${lang} · ${n}`, "chip")));
-  setText("#rejected-summary", `${result.rejected.length} rejected rows`);
+  const total = result.contacts.length || 1;
+  Object.entries(result.plan).forEach(([lang, n]) => {
+    const row = el("div", null, "plan-row");
+    const track = el("div", null, "plan-track");
+    const fill = el("i"); fill.style.width = `${Math.max(2, Math.round(100 * n / total))}%`;
+    track.append(fill);
+    const name = el("b", lang); name.title = langName(lang);
+    row.append(name, track, el("span", `${n} · ${Math.round(100 * n / total)}%`));
+    plan.append(row);
+  });
+  setText("#rejected-summary", `${plural(result.rejected.length, "rejected row")}`);
   $("#rejected-box").hidden = !result.rejected.length;
   const rej = $("#rejected");
   rej.replaceChildren();
   result.rejected.slice(0, 500).forEach((r) => rej.append(el("li", `${r.source}: ${r.reason}`)));
   const cols = $("#columns");
   cols.replaceChildren();
+  const extra = new Set();
   Object.entries(result.columns).forEach(([file, mapping]) => {
     cols.append(el("h4", file));
     const ul = el("ul", null, "mapping");
-    Object.entries(mapping).forEach(([col, field]) => ul.append(el("li", `${col} → ${field}`)));
+    Object.entries(mapping).forEach(([col, f]) => { ul.append(el("li", `${col} → ${f}`)); if (!STANDARD_COLUMNS.has(f)) extra.add(f); });
     cols.append(ul);
   });
-  fillSelect($("#lang-filter"), Object.keys(result.plan), "all languages");
+  state.columns = [...extra].filter((c) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(c));
+  fillSelect($("#lang-filter"), Object.keys(result.plan), "All languages");
   renderContacts();
   const select = $("#preview-contact");
-  select.replaceChildren(el("option", "Sample (Jane Doe)"));
+  select.replaceChildren(el("option", "Sample contact (Jane Doe)"));
   select.firstChild.value = "";
   state.contacts.slice(0, 200).forEach((c, i) => {
     const o = el("option", `${c.email} (${c.chosen})`); o.value = String(i); select.append(o);
   });
+  renderVarChips();
   updateSendStats();
+  refreshOverview();
 }
 
 function renderContacts() {
   const filter = $("#lang-filter").value;
-  const rows = state.contacts.filter((c) => !filter || c.chosen === filter);
+  const q = lower($("#contact-search").value);
+  const rows = state.contacts.filter((c) => (!filter || c.chosen === filter)
+    && (!q || [c.email, c.first_name, c.last_name, c.company, c.country].some((v) => lower(v).includes(q))));
   const body = $("#contacts-table tbody");
   body.replaceChildren();
   rows.slice(0, 500).forEach((c) => {
     const tr = el("tr");
-    [c.email, [c.first_name, c.last_name].filter(Boolean).join(" "), c.company, c.language, c.country, c.chosen, c.reason]
-      .forEach((v) => tr.append(el("td", v)));
+    [c.email, [c.first_name, c.last_name].filter(Boolean).join(" "), c.company, c.language, c.country].forEach((v) => tr.append(el("td", v)));
+    const td = el("td"); td.append(el("span", c.chosen, "lang-tag")); tr.append(td);
+    tr.append(el("td", c.reason));
     body.append(tr);
   });
-  setText("#table-note", rows.length > 500 ? `Showing 500 of ${rows.length}.` : `${rows.length} contacts.`);
+  setText("#table-note", rows.length > 500 ? `Showing 500 of ${rows.length}.` : plural(rows.length, "contact") + ".");
 }
 $("#lang-filter").addEventListener("change", renderContacts);
+$("#contact-search").addEventListener("input", debounce(renderContacts, 150));
+
+function fillSelect(select, values, emptyLabel, labeller) {
+  const current = select.value;
+  select.replaceChildren(el("option", emptyLabel));
+  select.firstChild.value = "";
+  values.forEach((v) => { const o = el("option", labeller ? labeller(v) : v); o.value = v; select.append(o); });
+  if (values.includes(current)) select.value = current;
+}
+function options() { return { guess_from_domain: $("#guess-domain").checked }; }
+$("#guess-domain").addEventListener("change", () => store("polymail:options", options()));
+
+// ------------------------------------------------------------------ template studio: model <-> files
+const FIELDS = [
+  { key: "subject", label: "Subject line", hint: "Best under 60 characters", max: 60 },
+  { key: "preheader", label: "Preview text", hint: "Shown after the subject in most inboxes", max: 110 },
+  { key: "headline", label: "Headline", hint: "Optional big title at the top" },
+  { key: "greeting", label: "Greeting", hint: "e.g. Hi {{ first_name }}," },
+  { key: "body", label: "Message", hint: "A blank line starts a new paragraph", area: true },
+  { key: "cta_label", label: "Button text", hint: "Empty: no button. Link: cta_url below" },
+  { key: "ps", label: "P.S.", hint: "Optional line after the signature" },
+  { key: "signoff", label: "Sign-off", hint: "e.g. Best regards," },
+  { key: "footer_reason", label: "Why they receive this", hint: "Shown in the footer" },
+  { key: "unsubscribe_label", label: "Unsubscribe link text" },
+];
+const KNOWN = new Set(FIELDS.map((f) => f.key));
+const SPAM_WORDS = ["free", "guarantee", "guaranteed", "act now", "100%", "risk-free", "risk free", "winner", "cash",
+  "urgent", "click here", "buy now", "limited time", "no obligation", "earn money", "$$$", "credit card", "congratulations"];
+const ADD_LANGS = ["en", "fr", "es", "de", "it", "pt", "pt-BR", "nl", "sv", "da", "nb", "fi", "pl", "cs", "ro", "hu", "el",
+  "tr", "ru", "uk", "ar", "he", "fa", "hi", "zh-Hans", "zh-Hant", "ja", "ko", "id", "vi", "th"];
+const THEMES = [
+  { id: "classic", label: "Classic" }, { id: "banner", label: "Banner" },
+  { id: "card", label: "Card" }, { id: "minimal", label: "Minimal" },
+];
+const PALETTES = [
+  { brand: "#2563eb", background: "#f4f5f7" }, { brand: "#4f46e5", background: "#eef2ff" },
+  { brand: "#7c3aed", background: "#f5f3ff" }, { brand: "#db2777", background: "#fdf2f8" },
+  { brand: "#dc2626", background: "#fef2f2" }, { brand: "#ea580c", background: "#fff7ed" },
+  { brand: "#0f766e", background: "#ecfdf5" }, { brand: "#0891b2", background: "#ecfeff" },
+  { brand: "#111827", background: "#ffffff" },
+];
+const DESIGN_DEFAULTS = {
+  theme: "classic", brand_color: "#2563eb", background_color: "#f4f5f7", surface_color: "#ffffff",
+  text_color: "#1f2933", muted_color: "#6b7280", font: "system", font_size: 16, logo_url: "", logo_width: 140,
+  header_image_url: "", button_style: "rounded", button_align: "left", content_width: 600, corner_radius: 10,
+  show_signature: true,
+};
+
+function saveTemplate() {
+  setText("#template-status", store("polymail:template", state.template) ? "Saved in this browser" : "Too large to save in this browser");
+}
+
+let parseSeq = 0;
+async function parseYaml(initial) {
+  const seq = ++parseSeq;
+  try {
+    const r = await api("/api/template/parse", { method: "POST", json: { yaml: state.template.yaml } });
+    if (seq !== parseSeq) return;
+    state.model = r.model;
+    if (!state.model.translations[state.lang]) state.lang = state.model.default_language;
+    renderStudio();
+    if (!initial) { refreshPreview(); checkTemplate(true); }
+  } catch (err) {
+    if (seq !== parseSeq) return;
+    showProblems([{ text: err.message, kind: "bad" }]);
+    if (initial && !state.model) {  // broken saved template: fall back to the built-in one
+      state.template = await api("/api/template/default");
+      await parseYaml(true);
+    }
+  }
+}
+const parseSoon = debounce(() => parseYaml(false), 600);
+
+let buildSeq = 0;
+const buildSoon = debounce(async () => {
+  const seq = ++buildSeq;
+  try {
+    const r = await api("/api/template/build", { method: "POST", json: { model: state.model } });
+    if (seq !== buildSeq) return;
+    state.template.yaml = r.yaml;
+    saveTemplate();
+    if (state.activeFile === "yaml" && document.activeElement !== $("#editor")) $("#editor").value = r.yaml;
+    refreshPreview();
+    checkTemplate(true);
+  } catch (err) {
+    showProblems([{ text: err.message, kind: "bad" }]);
+  }
+}, 350);
+function modelChanged() { setText("#template-status", "Saving…"); buildSoon(); refreshOverview(); }
+
+function renderStudio() {
+  const m = state.model;
+  if (!m) return;
+  if (document.activeElement !== $("#tpl-name")) $("#tpl-name").value = m.name || "";
+  renderLangTabs();
+  renderFields();
+  renderDefaults();
+  renderDesign();
+  renderVarChips();
+  fillSelect($("#preview-lang"), Object.keys(m.translations), "Language as chosen", (l) => `${l} · ${langName(l)}`);
+  if (document.activeElement !== $("#editor")) $("#editor").value = state.template[state.activeFile] || "";
+}
+
+$("#tpl-name").addEventListener("input", () => { state.model.name = $("#tpl-name").value; modelChanged(); });
+
+// studio tabs
+$$("#studio-tabs button").forEach((b) => b.addEventListener("click", () => {
+  $$("#studio-tabs button").forEach((x) => x.classList.toggle("active", x === b));
+  $$(".tab-panel").forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+  if (b.dataset.tab === "code") showFile(state.activeFile);
+}));
+
+// ---- languages
+function missingKeys(lang) {
+  const m = state.model;
+  const base = Object.keys(m.translations[m.default_language] || {});
+  const strings = m.translations[lang] || {};
+  return base.filter((k) => !(k in strings));
+}
+function renderLangTabs() {
+  const m = state.model;
+  const tabs = $("#lang-tabs");
+  tabs.replaceChildren();
+  const langs = Object.keys(m.translations);
+  langs.forEach((lang) => {
+    const b = el("button", null, "lang-tab" + (lang === state.lang ? " active" : ""));
+    b.type = "button"; b.setAttribute("role", "tab"); b.title = langName(lang);
+    const missing = missingKeys(lang).length;
+    const dot = el("span", null, "dot" + (missing ? " partial" : ""));
+    dot.title = missing ? `${missing} texts use the default language` : "Complete";
+    b.append(dot, document.createTextNode(lang));
+    if (lang === m.default_language) b.append(el("small", "default"));
+    b.addEventListener("click", () => { state.lang = lang; renderLangTabs(); renderFields(); $("#preview-lang").value = lang; refreshPreview(); });
+    tabs.append(b);
+  });
+  const add = $("#add-lang");
+  add.replaceChildren(el("option", "+ Add language"));
+  add.firstChild.value = "";
+  ADD_LANGS.filter((l) => !langs.includes(l)).forEach((l) => { const o = el("option", `${langName(l)} (${l})`); o.value = l; add.append(o); });
+  const o = el("option", "Other code…"); o.value = "*"; add.append(o);
+  $("#is-default").checked = state.lang === m.default_language;
+  $("#is-default").disabled = state.lang === m.default_language;
+  $("#remove-lang").disabled = state.lang === m.default_language || langs.length < 2;
+  $("#copy-default").disabled = state.lang === m.default_language;
+  const missing = missingKeys(state.lang).length;
+  setText("#lang-info", state.lang === m.default_language
+    ? `${langName(state.lang)}: other languages fall back to this text.`
+    : `${langName(state.lang)}${missing ? ` · ${missing} empty, using ${m.default_language} text` : " · complete"}`);
+}
+
+$("#add-lang").addEventListener("change", () => {
+  let code = $("#add-lang").value;
+  if (code === "*") code = (prompt("Language code (BCP 47), for example it, pt-BR or zh-Hant:") || "").trim();
+  $("#add-lang").value = "";
+  if (!code) return;
+  if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(code)) { toast(`“${code}” is not a language code`, "bad"); return; }
+  if (state.model.translations[code]) { state.lang = code; renderStudio(); return; }
+  state.model.translations[code] = {};
+  state.lang = code;
+  renderStudio();
+  $("#preview-lang").value = code;
+  modelChanged();
+  toast(`${langName(code)} added. Empty texts use the ${state.model.default_language} version until you translate them.`);
+});
+$("#is-default").addEventListener("change", () => {
+  if (!$("#is-default").checked) return;
+  state.model.default_language = state.lang;
+  renderStudio(); modelChanged();
+});
+$("#remove-lang").addEventListener("click", () => {
+  if (!confirm(`Remove ${langName(state.lang)} (${state.lang}) and its texts? Contacts in this language get the ${state.model.default_language} email.`)) return;
+  delete state.model.translations[state.lang];
+  state.lang = state.model.default_language;
+  renderStudio(); modelChanged();
+});
+$("#copy-default").addEventListener("click", () => {
+  const m = state.model;
+  const base = m.translations[m.default_language];
+  const strings = m.translations[state.lang];
+  const missing = missingKeys(state.lang);
+  missing.forEach((k) => { strings[k] = base[k]; });
+  renderStudio(); modelChanged();
+  toast(missing.length ? `${plural(missing.length, "text")} copied from ${m.default_language}: translate them now` : "Nothing was missing");
+});
+
+// ---- fields
+function allKeys() {
+  const keys = new Set();
+  Object.values(state.model.translations).forEach((s) => Object.keys(s).forEach((k) => keys.add(k)));
+  return [...FIELDS.map((f) => f.key), ...[...keys].filter((k) => !KNOWN.has(k)).sort()];
+}
+
+function renderFields() {
+  const m = state.model;
+  const box = $("#content-fields");
+  box.replaceChildren();
+  const isDefault = state.lang === m.default_language;
+  const strings = m.translations[state.lang];
+  const base = m.translations[m.default_language] || {};
+  allKeys().forEach((key) => {
+    const meta = FIELDS.find((f) => f.key === key) || { key, label: key, custom: true, area: String(base[key] || strings[key] || "").includes("\n") };
+    const wrap = el("div", null, "cfield");
+    const head = el("div", null, "cfield-head");
+    const id = `f-${key}`;
+    const label = el("label", meta.label); label.htmlFor = id;
+    const left = el("div"); left.append(label);
+    if (meta.hint) { left.append(document.createTextNode(" ")); left.append(el("span", meta.hint, "hint")); }
+    head.append(left);
+    const right = el("div");
+    let counter = null;
+    if (meta.max) { counter = el("span", "", "count"); right.append(counter); }
+    if (meta.custom) {
+      const rm = el("button", "Remove", "rm"); rm.type = "button";
+      rm.addEventListener("click", () => {
+        if (!confirm(`Remove “${key}” from every language?`)) return;
+        Object.values(m.translations).forEach((s) => delete s[key]);
+        renderFields(); modelChanged();
+      });
+      right.append(rm);
+    }
+    head.append(right);
+    wrap.append(head);
+    if (meta.area) wrap.append(bodyToolbar(id));
+    const input = meta.area ? el("textarea") : el("input");
+    if (!meta.area) input.type = "text";
+    input.id = id; input.spellcheck = true; input.lang = state.lang;
+    input.dir = /^(ar|he|fa|ur|ps|yi|dv|ckb|ug)(-|$)/i.test(state.lang) ? "rtl" : "auto";
+    input.value = key in strings ? strings[key] : "";
+    if (!isDefault && !(key in strings) && base[key]) input.placeholder = `${m.default_language}: ${base[key].replace(/\s+/g, " ").slice(0, 120)}`;
+    else if (isDefault && !input.value) input.placeholder = meta.custom ? "" : "empty";
+    const note = el("div", "", "warns");
+    const update = () => {
+      if (counter) {
+        const length = input.value.replace(/\{\{.*?\}\}/g, "xxxxxxxx").length;
+        counter.textContent = `${length}/${meta.max}`;
+        counter.classList.toggle("over", length > meta.max);
+      }
+      const words = SPAM_WORDS.filter((w) => (key === "subject" || key === "body" || key === "preheader")
+        && new RegExp(`(^|[^a-z])${w.replace(/[$%]/g, "\\$&")}([^a-z]|$)`, "i").test(input.value));
+      const shouting = key === "subject" && /[A-Z]{6,}/.test(input.value.replace(/\{\{.*?\}\}/g, ""));
+      const marks = key === "subject" && /!{2,}/.test(input.value);
+      const tips = [];
+      if (words.length) tips.push(`Words that spam filters dislike: ${words.join(", ")}`);
+      if (shouting) tips.push("Avoid ALL CAPS in the subject");
+      if (marks) tips.push("Avoid several exclamation marks");
+      note.textContent = tips.join(" · ");
+    };
+    input.addEventListener("focus", () => { state.lastField = input; });
+    input.addEventListener("input", () => {
+      const value = input.value;
+      if (value === "" && !isDefault) delete strings[key];
+      else if (value === "" && isDefault && !Object.entries(m.translations).some(([l, s]) => l !== state.lang && key in s)) delete strings[key];
+      else strings[key] = value;
+      update();
+      modelChanged();
+      renderLangTabsSoon();
+    });
+    update();
+    wrap.append(input, note);
+    box.append(wrap);
+  });
+}
+const renderLangTabsSoon = debounce(renderLangTabs, 400);
+
+function bodyToolbar(targetId) {
+  const bar = el("div", null, "toolbar");
+  const target = () => document.getElementById(targetId);
+  const wrapWith = (before, after, fallback) => {
+    const t = target();
+    const s = t.selectionStart, e = t.selectionEnd;
+    const selected = t.value.slice(s, e) || fallback;
+    t.setRangeText(before + selected + after, s, e, "select");
+    t.dispatchEvent(new Event("input"));
+    t.focus();
+  };
+  const tools = [
+    ["B", "b", "Bold", () => wrapWith("<strong>", "</strong>", "bold text")],
+    ["I", "i", "Italic", () => wrapWith("<em>", "</em>", "italic text")],
+    ["Link", "", "Insert a link", () => {
+      const url = (prompt("Link address (https://…):", "https://") || "").trim();
+      if (!/^(https?:\/\/|mailto:|\{\{)/.test(url)) return;
+      wrapWith(`<a href="${url.replace(/"/g, "&quot;")}">`, "</a>", "link text");
+    }],
+    ["• List", "", "Bulleted list", () => wrapWith("<ul><li>", "</li><li>Second point</li></ul>", "First point")],
+    ["If/else", "", "Text that depends on a column", () => wrapWith("{% if company %}", "{% else %}your team{% endif %}", "{{ company }}")],
+  ];
+  tools.forEach(([text, cls, title, fn]) => {
+    const b = el("button", text, cls); b.type = "button"; b.title = title;
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", fn);
+    bar.append(b);
+  });
+  return bar;
+}
+
+$("#add-key").addEventListener("click", () => {
+  const key = $("#new-key").value.trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) { toast("Use letters, digits and _ only, for example offer_line", "bad"); return; }
+  if (allKeys().includes(key)) { toast(`“${key}” already exists`, "warn"); return; }
+  state.model.translations[state.model.default_language][key] = "";
+  $("#new-key").value = "";
+  renderFields(); modelChanged();
+  toast(`Added “${key}”. Use it in the layout as {{ t.${key} }} (Code tab).`);
+});
+
+// ---- variables palette
+function renderVarChips() {
+  const box = $("#var-chips");
+  box.replaceChildren();
+  const groups = [
+    ["first_name", "last_name", "full_name", "company", "title", "country", "email"],
+    ["from_name", "sender_company", "sender_title", "sender_phone"],
+    state.model ? Object.keys(state.model.defaults || {}) : [],
+    state.columns,
+  ];
+  const seen = new Set();
+  groups.forEach((names, i) => names.forEach((name) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const chip = el("button", `{{ ${name} }}`, "chip" + (i % 2 ? " alt" : ""));
+    chip.type = "button";
+    chip.title = ["Contact column", "Sender setting", "Placeholder value", "Column of your file"][i];
+    chip.addEventListener("mousedown", (e) => e.preventDefault());
+    chip.addEventListener("click", () => insertVariable(name));
+    box.append(chip);
+  }));
+}
+function insertVariable(name) {
+  const t = state.lastField && document.body.contains(state.lastField) ? state.lastField : $("#f-body");
+  if (!t) return;
+  const text = `{{ ${name} }}`;
+  const s = t.selectionStart ?? t.value.length, e = t.selectionEnd ?? t.value.length;
+  t.setRangeText(text, s, e, "end");
+  t.dispatchEvent(new Event("input"));
+  t.focus();
+}
+
+// ---- defaults (placeholder values)
+function renderDefaults() {
+  const rows = $("#defaults-rows");
+  rows.replaceChildren();
+  Object.entries(state.model.defaults || {}).forEach(([k, v]) => rows.append(defaultRow(k, v)));
+}
+function defaultRow(key, value) {
+  const row = el("div", null, "kv");
+  const k = el("input"); k.type = "text"; k.value = key; k.placeholder = "name"; k.spellcheck = false; k.setAttribute("aria-label", "Name");
+  const v = el("input"); v.type = "text"; v.value = value === null || value === undefined ? "" : String(value);
+  v.placeholder = key === "cta_url" ? "https://…" : "value"; v.setAttribute("aria-label", "Value");
+  if (key === "cta_url") v.title = "The button's link";
+  const rm = el("button"); rm.type = "button"; rm.title = "Remove"; rm.append(icon("x"));
+  rm.addEventListener("click", () => { row.remove(); collectDefaults(); });
+  [k, v].forEach((i) => i.addEventListener("input", collectDefaults));
+  row.append(k, v, rm);
+  return row;
+}
+function collectDefaults() {
+  const out = {};
+  $$("#defaults-rows .kv").forEach((row) => {
+    const [k, v] = $$("input", row);
+    const key = k.value.trim();
+    k.style.borderColor = key && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? "var(--bad)" : "";
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) out[key] = /^\d+$/.test(v.value) && v.value.length < 10 ? Number(v.value) : v.value;
+  });
+  state.model.defaults = out;
+  modelChanged();
+  renderVarChipsSoon();
+}
+const renderVarChipsSoon = debounce(renderVarChips, 500);
+$("#add-default").addEventListener("click", () => {
+  const row = defaultRow("", "");
+  $("#defaults-rows").append(row);
+  $("input", row).focus();
+});
+
+// ---- design
+function mini(theme, brand, background) {
+  const m = el("div", null, "mini " + theme);
+  m.style.setProperty("--mini-brand", brand);
+  m.style.setProperty("--mini-bg", theme === "minimal" ? "#ffffff" : background);
+  const c = el("div", null, "card");
+  if (theme === "banner") c.append(el("div", null, "bar"));
+  if (theme === "card") c.append(el("div", null, "img"));
+  if (theme === "classic") { const logo = el("i"); logo.style.width = "30%"; logo.style.background = brand; m.append(logo); }
+  [80, 95, 60].forEach((w) => { const line = el("i"); line.style.width = `${w}%`; c.append(line); });
+  c.append(el("div", null, "btnm"));
+  m.append(c);
+  return m;
+}
+function renderThemes() {
+  const box = $("#themes");
+  box.replaceChildren();
+  const d = state.model.design;
+  THEMES.forEach((t) => {
+    const b = el("button", null, "theme-card" + (d.theme === t.id ? " active" : ""));
+    b.type = "button";
+    b.append(mini(t.id, d.brand_color, d.background_color), document.createTextNode(t.label));
+    b.addEventListener("click", () => setDesign("theme", t.id));
+    box.append(b);
+  });
+}
+function renderDesign() {
+  const d = state.model.design;
+  renderThemes();
+  $$("[data-design]").forEach((input) => {
+    const key = input.dataset.design;
+    if (document.activeElement === input) return;
+    if (input.type === "checkbox") input.checked = !!d[key];
+    else input.value = d[key] ?? "";
+    const code = input.closest(".color") && $("code", input.closest(".color"));
+    if (code) code.textContent = d[key];
+  });
+  $$("[data-out]").forEach((o) => { o.textContent = `${d[o.dataset.out]}px`; });
+  $$("[data-seg]").forEach((seg) => $$("button", seg).forEach((b) => b.classList.toggle("active", d[seg.dataset.seg] === b.dataset.value)));
+  const swatches = $("#palette-presets");
+  if (!swatches.childElementCount) {
+    PALETTES.forEach((p) => {
+      const s = el("button", null, "swatch"); s.type = "button"; s.title = `${p.brand} on ${p.background}`;
+      s.style.background = `linear-gradient(135deg, ${p.brand} 50%, ${p.background} 50%)`;
+      s.addEventListener("click", () => { state.model.design.brand_color = p.brand; state.model.design.background_color = p.background; renderDesign(); modelChanged(); });
+      swatches.append(s);
+    });
+  }
+}
+function setDesign(key, value) {
+  state.model.design[key] = value;
+  renderDesign();
+  modelChanged();
+}
+$$("[data-design]").forEach((input) => {
+  const key = input.dataset.design;
+  const handler = () => {
+    let value = input.type === "checkbox" ? input.checked : input.value;
+    if (input.type === "range") value = Number(value);
+    if (input.type === "url") {
+      value = value.trim();
+      const ok = !value || /^https:\/\/[^\s"'<>()\\]+$/.test(value);
+      input.style.borderColor = ok ? "" : "var(--bad)";
+      input.title = ok ? "" : "Use a full https:// address";
+      if (!ok) return;
+    }
+    state.model.design[key] = value;
+    const code = input.closest(".color") && $("code", input.closest(".color"));
+    if (code) code.textContent = value;
+    const out = $(`[data-out="${key}"]`);
+    if (out) out.textContent = `${value}px`;
+    if (key === "brand_color" || key === "background_color") renderThemes();
+    modelChanged();
+  };
+  input.addEventListener(input.type === "checkbox" || input.tagName === "SELECT" ? "change" : "input", handler);
+});
+$$("[data-seg]").forEach((seg) => $$("button", seg).forEach((b) => b.addEventListener("click", () => setDesign(seg.dataset.seg, b.dataset.value))));
+$("#reset-design").addEventListener("click", () => { state.model.design = { ...DESIGN_DEFAULTS }; renderDesign(); modelChanged(); });
+$("#use-studio-layout").addEventListener("click", async () => {
+  if (!confirm("Replace this template's HTML and text layouts with the studio layout? Your texts are kept.")) return;
+  const d = await api("/api/template/default");
+  state.template.html = d.html; state.template.text = d.text;
+  saveTemplate(); renderStudio(); refreshPreview(); checkTemplate(true);
+  toast("Switched to the studio layout");
+});
+
+// ---- code editor
+function showFile(name) {
+  state.activeFile = name;
+  $$("#file-tabs button").forEach((t) => t.classList.toggle("active", t.dataset.file === name));
+  $("#editor").value = state.template[name] || "";
+}
+$$("#file-tabs button").forEach((tab) => tab.addEventListener("click", () => showFile(tab.dataset.file)));
+const previewSoon = debounce(() => { refreshPreview(); checkTemplate(true); }, 700);
+$("#editor").addEventListener("input", () => {
+  state.template[state.activeFile] = $("#editor").value;
+  saveTemplate();
+  if (state.activeFile === "yaml") parseSoon();
+  else previewSoon();
+});
+$("#editor").addEventListener("keydown", (e) => {
+  if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    e.target.setRangeText("  ", e.target.selectionStart, e.target.selectionEnd, "end");
+    e.target.dispatchEvent(new Event("input"));
+  }
+});
+$("#reset-template").addEventListener("click", async () => {
+  if (!confirm("Replace your template with the built-in one?")) return;
+  await useTemplate(await api("/api/template/default"));
+  toast("Built-in template restored");
+});
+
+async function useTemplate(files) {
+  state.template = { yaml: files.yaml || "", html: files.html || "", text: files.text || "" };
+  saveTemplate();
+  state.lang = "";
+  showFile(state.activeFile);
+  await parseYaml(false);
+}
+
+function showProblems(items) {
+  const list = $("#template-problems");
+  list.replaceChildren();
+  items.forEach((p) => list.append(el("li", p.text, p.kind)));
+}
+
+async function checkTemplate(quiet) {
+  try {
+    const info = await api("/api/template/check", { method: "POST", json: { template: state.template, options: options() } });
+    state.info = info;
+    showProblems([...info.problems.map((p) => ({ text: p, kind: "warn" })),
+      ...(!info.problems.length && !quiet ? [{ text: "No problems found.", kind: "ok" }] : [])]);
+    $("#design-warning").hidden = info.uses_design;
+    refreshOverview();
+  } catch (err) {
+    state.info = null;
+    showProblems([{ text: err.message, kind: "bad" }]);
+  }
+}
+$("#check-template").addEventListener("click", () => checkTemplate(false));
+
+// ---- export / import
+$("#export-template").addEventListener("click", () => {
+  const name = ((state.model && state.model.name) || "template").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "template";
+  download(`${name}.polymail.json`, JSON.stringify({ format: "polymail-template", version: 1, ...state.template }, null, 2), "application/json");
+});
+$("#import-template").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const text = await file.text();
+  try {
+    if (/\.ya?ml$/i.test(file.name)) {
+      await useTemplate({ ...state.template, yaml: text });
+    } else {
+      const data = JSON.parse(text);
+      if (!data || typeof data.yaml !== "string") throw new Error("This file is not a Polymail template export.");
+      await useTemplate(data);
+    }
+    toast(`Loaded ${file.name}`);
+  } catch (err) { toast(err.message, "bad"); }
+});
+
+// ---- gallery
+async function openGallery() {
+  const dialog = $("#gallery");
+  const grid = $("#gallery-grid");
+  if (!grid.childElementCount) {
+    grid.append(el("p", "Loading…", "muted"));
+    try {
+      const r = await api("/api/template/gallery");
+      grid.replaceChildren();
+      r.templates.forEach((t) => {
+        const c = el("article", null, "g-card");
+        const thumb = el("div", null, "g-thumb");
+        thumb.append(mini(t.theme, t.brand_color, t.background_color));
+        const body = el("div", null, "g-body");
+        const langs = el("div", null, "g-langs");
+        t.languages.forEach((l) => { const s = el("span", l, "lang-tag"); s.title = langName(l); langs.append(s); });
+        const use = el("button", "Use this template", "btn btn-primary btn-sm"); use.type = "button";
+        use.addEventListener("click", async () => {
+          busy(use, true, "Loading…");
+          try {
+            await useTemplate(await api(`/api/template/starter/${encodeURIComponent(t.id)}`));
+            dialog.close();
+            toast(`“${t.name}” loaded. Edit the texts and design, then preview.`);
+          } catch (err) { toast(err.message, "bad"); } finally { busy(use, false); }
+        });
+        body.append(el("h3", t.name), el("p", t.description), langs, use);
+        c.append(thumb, body);
+        grid.append(c);
+      });
+    } catch (err) { grid.replaceChildren(el("p", err.message, "error")); }
+  }
+  dialog.showModal();
+}
+$("#open-gallery").addEventListener("click", openGallery);
+$("#gallery").addEventListener("click", (e) => { if (e.target === $("#gallery")) $("#gallery").close(); });
 
 // ------------------------------------------------------------------ preview and test
 function previewRequest() {
@@ -514,47 +1190,69 @@ function previewRequest() {
     template: state.template, options: options(),
     language: $("#preview-lang").value || undefined,
     contact: idx === "" ? undefined : state.contacts[Number(idx)],
-    campaign: $("#campaign").value.trim() || "preview",
+    campaign: campaignName() || "preview",
   };
 }
 
-$("#preview-btn").addEventListener("click", async (e) => {
-  const button = e.currentTarget;
-  setText("#preview-error", "");
-  busy(button, true, "Rendering…");
+let previewSeq = 0;
+async function refreshPreview() {
+  if ($("#app").hidden || $('[data-view="studio"]').hidden || !state.template.yaml) return;
+  const seq = ++previewSeq;
+  const button = $("#preview-btn");
+  button.classList.add("spin");
   try {
     const p = await api("/api/preview", { method: "POST", json: previewRequest() });
-    $("#preview-out").hidden = false;
-    const dl = $("#preview-headers");
-    dl.replaceChildren();
-    const rows = { ...p.headers, Preheader: p.preheader, "Language": `${p.language} (${p.reason})` };
-    Object.entries(rows).forEach(([k, v]) => { if (v) dl.append(el("dt", k), el("dd", v)); });
+    if (seq !== previewSeq) return;
+    setText("#preview-error", "");
+    const from = p.headers.From || "";
+    const match = from.match(/^(.*?)\s*<(.+)>$/);
+    const name = match ? match[1].replace(/^"|"$/g, "") : from;
+    setText("#pv-from", name || from);
+    setText("#pv-addr", match ? `<${match[2]}>` : "");
+    setText("#pv-avatar", (name || "P").trim().charAt(0).toUpperCase());
+    setText("#pv-subject", p.subject);
+    setText("#pv-pre", p.preheader);
+    const pill = $("#pv-lang"); pill.textContent = p.language; pill.title = `${langName(p.language)}: ${p.reason}`;
+    $("#pv-placeholder").hidden = !p.placeholder_sender;
     $("#preview-frame").srcdoc = p.html;   // sandboxed: no scripts, no access to this page
     setText("#preview-text", p.text);
     $("#preview-text").dir = p.direction;
   } catch (err) {
-    setText("#preview-error", err.message);
-  } finally { busy(button, false); }
+    if (seq === previewSeq) setText("#preview-error", err.message);
+  } finally { if (seq === previewSeq) button.classList.remove("spin"); }
+}
+$("#preview-btn").addEventListener("click", refreshPreview);
+$("#preview-lang").addEventListener("change", () => {
+  const l = $("#preview-lang").value;
+  if (l && state.model && state.model.translations[l] && l !== state.lang) { state.lang = l; renderLangTabs(); renderFields(); }
+  refreshPreview();
 });
-
-document.querySelectorAll("#preview-out .tab").forEach((tab) => tab.addEventListener("click", () => {
-  document.querySelectorAll("#preview-out .tab").forEach((t) => t.classList.toggle("active", t === tab));
-  $("#preview-frame").hidden = tab.dataset.view !== "html";
-  $("#preview-text").hidden = tab.dataset.view !== "text";
+$("#preview-contact").addEventListener("change", refreshPreview);
+$$("#device button").forEach((b) => b.addEventListener("click", () => {
+  $$("#device button").forEach((x) => x.classList.toggle("active", x === b));
+  $("#frame-wrap").classList.toggle("mobile", b.dataset.device === "mobile");
+}));
+$$("#view-mode button").forEach((b) => b.addEventListener("click", () => {
+  $$("#view-mode button").forEach((x) => x.classList.toggle("active", x === b));
+  $("#preview-frame").hidden = b.dataset.viewMode !== "html";
+  $("#preview-text").hidden = b.dataset.viewMode !== "text";
 }));
 
 $("#test-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const button = e.submitter || $("#test-form button");
+  status("#test-status", "");
+  if (!senderReady()) { status("#test-status", "Set up the sender first (Sender page), then send a test.", "warn"); return; }
   busy(button, true, "Sending…");
-  setText("#test-status", "");
   try {
     const r = await api("/api/test", { method: "POST", json: { ...previewRequest(), to: $("#test-to").value } });
-    setText("#test-status", `Sent to ${r.to} in ${r.language}. Check the inbox and the spam folder.`);
+    status("#test-status", `Sent to ${r.to} in ${r.language}. Check the inbox and the spam folder.`, "ok");
+    store("polymail:test-to", $("#test-to").value);
   } catch (err) {
-    setText("#test-status", err.message);
+    status("#test-status", err.message, "bad");
   } finally { busy(button, false); }
 });
+$("#test-to").value = load("polymail:test-to", "");
 
 // ------------------------------------------------------------------ campaign log
 function campaignName() { return $("#campaign").value.trim(); }
@@ -582,6 +1280,10 @@ function sentSet() {
 function suppressedSet() {
   return new Set($("#suppression").value.split(/[\s,;]+/).map(lower).filter((s) => s.includes("@")));
 }
+function remainingCount() {
+  const sent = sentSet(), blocked = suppressedSet();
+  return state.contacts.filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email))).length;
+}
 $("#suppression").addEventListener("input", () => { store("polymail:suppression", $("#suppression").value); updateSendStats(); });
 
 function renderLog() {
@@ -593,52 +1295,52 @@ function renderLog() {
       .forEach((v) => tr.append(el("td", v)));
     body.append(tr);
   });
+  if (!state.log.length) {
+    const tr = el("tr"); const td = el("td", "Nothing sent in this campaign yet.", "muted"); td.colSpan = 5; tr.append(td); body.append(tr);
+  }
 }
 
 function updateSendStats() {
-  const sent = sentSet(), blocked = suppressedSet();
   const counts = {};
   state.log.forEach((r) => { counts[r.status] = (counts[r.status] || 0) + 1; });
-  const remaining = state.contacts.filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email))).length;
-  const box = $("#send-stats");
-  box.replaceChildren(stat("to send", remaining), stat("sent", counts.sent || 0, "good"),
+  const remaining = remainingCount();
+  $("#send-stats").replaceChildren(stat("to send", remaining), stat("sent", counts.sent || 0, "good"),
     stat("dry run", counts["dry-run"] || 0), stat("failed", counts.failed || 0, counts.failed ? "bad" : ""),
     stat("skipped", (counts["skipped-suppressed"] || 0), ""));
   const total = state.contacts.length;
   $("#bar").style.width = total ? `${Math.round(100 * (total - remaining) / total)}%` : "0";
+  refreshOverview();
 }
 
 $("#download-log").addEventListener("click", () => {
   const quote = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const csv = [LOG_FIELDS.join(","), ...state.log.map((r) => LOG_FIELDS.map((f) => quote(r[f])).join(","))].join("\r\n");
-  const url = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
-  const a = el("a"); a.href = url; a.download = `${campaignName() || "campaign"}-log.csv`; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  download(`${campaignName() || "campaign"}-log.csv`, "\ufeff" + csv, "text/csv;charset=utf-8");
 });
 
 function parseCsv(text) {
-  const rows = []; let row = [], field = "", quoted = false;
+  const rows = []; let row = [], cell = "", quoted = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
       else if (ch === '"') quoted = false;
-      else field += ch;
+      else cell += ch;
     } else if (ch === '"') quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === ",") { row.push(cell); cell = ""; }
     else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); rows.push(row); row = []; field = "";
-    } else field += ch;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += ch;
   }
-  if (field || row.length) { row.push(field); rows.push(row); }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows;
 }
 
 $("#upload-log").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  const rows = parseCsv((await file.text()).replace(/^﻿/, ""));
+  const rows = parseCsv((await file.text()).replace(/^\ufeff/, ""));
   const header = rows.shift() || [];
   const added = rows.filter((r) => r.length >= header.length).map((r) => Object.fromEntries(header.map((h, i) => [h, r[i]])))
     .filter((r) => r.email && (!r.campaign || r.campaign === campaignName()));
@@ -658,7 +1360,7 @@ $("#load-unsubscribed").addEventListener("click", async () => {
   try {
     const r = await api("/api/suppressed");
     const existing = suppressedSet();
-    const add = r.emails.filter((e) => !existing.has(lower(e)));
+    const add = r.emails.filter((x) => !existing.has(lower(x)));
     if (add.length) $("#suppression").value = ($("#suppression").value.trim() + "\n" + add.join("\n")).trim();
     store("polymail:suppression", $("#suppression").value);
     updateSendStats();
@@ -676,8 +1378,9 @@ $("#start").addEventListener("click", async () => {
   setText("#send-error", "");
   const campaign = campaignName();
   if (!campaign) { setText("#send-error", "Give the campaign a name first."); return; }
-  if (!state.contacts.length) { setText("#send-error", "Import contacts first (step 1)."); return; }
+  if (!state.contacts.length) { setText("#send-error", "Import contacts first (Contacts page)."); return; }
   const dryRun = $("#dry-run").checked;
+  if (!dryRun && !senderReady()) { setText("#send-error", "Set up the sender first (Sender page)."); return; }
   const sent = sentSet(), blocked = suppressedSet();
   const now = () => new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
   // Suppressed addresses are logged here and never leave the browser.
@@ -720,15 +1423,16 @@ $("#start").addEventListener("click", async () => {
       if (r.stopped) throw new Error(`Stopped: ${r.stopped}`);
       if (queue.length && gapMs) await sleep(gapMs);
     }
-    setText("#send-status", queue.length ? `Paused. ${queue.length} left; press Start to continue.` :
+    setText("#send-status", queue.length ? `Paused. ${queue.length} left; press Continue.` :
       `${dryRun ? "Dry run finished: every email was built, none was sent." : "Finished."} Download the log to keep a copy.`);
+    if (!queue.length) toast(dryRun ? "Dry run finished" : "Campaign sent");
   } catch (err) {
     setText("#send-error", err.message);
     setText("#send-status", `Paused with ${queue.length} left.`);
   } finally {
     state.sending = false;
     $("#start").hidden = false; $("#pause").hidden = true; $("#campaign").disabled = false; $("#dry-run").disabled = false;
-    $("#start").textContent = queue.length ? "Continue" : "Start";
+    setText("#start-label", queue.length ? "Continue" : "Start");
   }
 });
 

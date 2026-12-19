@@ -1,0 +1,80 @@
+# Product launch or feature announcement, with a header banner and one clear button.
+name: Product announcement
+description: Announce a launch or a new feature, with a bold banner and one clear call to action.
+default_language: en
+
+defaults:
+  product_name: Acme Analytics
+  feature_name: Live dashboards
+  cta_url: https://yourcompany.com/whats-new
+
+design:
+  theme: banner
+  brand_color: "#4f46e5"
+  background_color: "#eef2ff"
+  font: helvetica
+  button_style: pill
+  button_align: center
+  corner_radius: 14
+  show_signature: true
+
+translations:
+  en:
+    subject: "New in {{ product_name }}: {{ feature_name }}"
+    preheader: "See what {{ feature_name }} can do for {{ company or 'your team' }}."
+    headline: "Introducing {{ feature_name }}"
+    greeting: "{% if first_name %}Hi {{ first_name }},{% else %}Hello,{% endif %}"
+    body: |
+      We just launched <strong>{{ feature_name }}</strong> in {{ product_name }}, and we think {{ company or 'your team' }} will love it.
+
+      It takes a couple of minutes to try, and nothing changes in your current setup.
+    cta_label: "See what's new"
+    ps: "P.S. Reply to this email if you'd like a quick walkthrough."
+    signoff: "Cheers,"
+    footer_reason: "You are receiving this email because you showed interest in {{ product_name }}."
+    unsubscribe_label: "Unsubscribe"
+
+  fr:
+    subject: "Nouveau dans {{ product_name }} : {{ feature_name }}"
+    preheader: "Découvrez ce que {{ feature_name }} peut apporter à {{ company or 'votre équipe' }}."
+    headline: "Voici {{ feature_name }}"
+    greeting: "{% if first_name %}Bonjour {{ first_name }},{% else %}Bonjour,{% endif %}"
+    body: |
+      Nous venons de lancer <strong>{{ feature_name }}</strong> dans {{ product_name }}, et nous pensons que {{ company or 'votre équipe' }} va l'adorer.
+
+      L'essayer ne prend que quelques minutes, et rien ne change dans votre configuration actuelle.
+    cta_label: "Découvrir les nouveautés"
+    ps: "P.-S. Répondez à cet e-mail si vous souhaitez une démonstration rapide."
+    signoff: "À bientôt,"
+    footer_reason: "Vous recevez cet e-mail car vous vous êtes intéressé à {{ product_name }}."
+    unsubscribe_label: "Se désabonner"
+
+  es:
+    subject: "Novedad en {{ product_name }}: {{ feature_name }}"
+    preheader: "Descubra lo que {{ feature_name }} puede hacer por {{ company or 'su equipo' }}."
+    headline: "Le presentamos {{ feature_name }}"
+    greeting: "{% if first_name %}Hola, {{ first_name }}:{% else %}Hola:{% endif %}"
+    body: |
+      Acabamos de lanzar <strong>{{ feature_name }}</strong> en {{ product_name }} y creemos que a {{ company or 'su equipo' }} le encantará.
+
+      Probarlo lleva un par de minutos y no cambia nada de su configuración actual.
+    cta_label: "Ver las novedades"
+    ps: "P. D.: Responda a este correo si desea una demostración rápida."
+    signoff: "Un saludo,"
+    footer_reason: "Recibe este correo porque mostró interés en {{ product_name }}."
+    unsubscribe_label: "Darse de baja"
+
+  de:
+    subject: "Neu in {{ product_name }}: {{ feature_name }}"
+    preheader: "Sehen Sie, was {{ feature_name }} für {{ company or 'Ihr Team' }} leisten kann."
+    headline: "Das ist {{ feature_name }}"
+    greeting: "{% if first_name and last_name %}Guten Tag {{ first_name }} {{ last_name }},{% else %}Guten Tag,{% endif %}"
+    body: |
+      wir haben gerade <strong>{{ feature_name }}</strong> in {{ product_name }} eingeführt und sind sicher, dass es {{ company or 'Ihrem Team' }} gefallen wird.
+
+      Das Ausprobieren dauert nur ein paar Minuten, und an Ihrer bisherigen Einrichtung ändert sich nichts.
+    cta_label: "Neuigkeiten ansehen"
+    ps: "PS: Antworten Sie einfach auf diese E-Mail, wenn Sie eine kurze Vorführung wünschen."
+    signoff: "Viele Grüße"
+    footer_reason: "Sie erhalten diese E-Mail, weil Sie sich für {{ product_name }} interessiert haben."
+    unsubscribe_label: "Abmelden"

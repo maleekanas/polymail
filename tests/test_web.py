@@ -135,7 +135,7 @@ def test_changing_app_password_signs_everyone_out(client):
 
 def test_page_and_security_headers(client):
     r = client.get("/", base_url=HTTPS)
-    assert r.status_code == 200 and b"polymail" in r.data
+    assert r.status_code == 200 and b"Polymail" in r.data
     assert "script-src 'self'" in r.headers["Content-Security-Policy"]
     assert r.headers["X-Frame-Options"] == "DENY"
 

@@ -31,6 +31,90 @@ from polymail.language import LanguageChoice, LanguageResolver, is_rtl
 
 REQUIRED_KEYS = ("subject",)
 
+# ---------------------------------------------------------------------------- design
+# The look of the built-in "studio" layout, set in template.yaml under `design:` (or in the
+# web editor's Design panel). Every value is checked before it reaches the HTML, so a
+# template edited in the browser cannot break out of a style attribute.
+FONTS = {
+    "system": "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif",
+    "arial": "Arial,Helvetica,sans-serif",
+    "helvetica": "'Helvetica Neue',Helvetica,Arial,sans-serif",
+    "verdana": "Verdana,Geneva,sans-serif",
+    "trebuchet": "'Trebuchet MS',Tahoma,sans-serif",
+    "tahoma": "Tahoma,Geneva,sans-serif",
+    "georgia": "Georgia,'Times New Roman',serif",
+    "times": "'Times New Roman',Times,serif",
+}
+THEMES = ("classic", "banner", "card", "minimal")
+BUTTON_STYLES = ("rounded", "pill", "square", "outline")
+DESIGN_DEFAULTS: dict[str, Any] = {
+    "theme": "classic",
+    "brand_color": "#2563eb",
+    "background_color": "#f4f5f7",
+    "surface_color": "#ffffff",
+    "text_color": "#1f2933",
+    "muted_color": "#6b7280",
+    "font": "system",
+    "font_size": 16,
+    "logo_url": "",
+    "logo_width": 140,
+    "header_image_url": "",
+    "button_style": "rounded",
+    "button_align": "left",
+    "content_width": 600,
+    "corner_radius": 10,
+    "show_signature": True,
+}
+_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_URL = re.compile(r"^https://[^\s\"'<>()\\]{1,2000}$")
+
+
+def _luminance(color: str) -> float:
+    value = color.lstrip("#")
+    if len(value) == 3:
+        value = "".join(ch * 2 for ch in value)
+    channels = []
+    for i in (0, 2, 4):
+        c = int(value[i:i + 2], 16) / 255
+        channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def clean_design(raw: Any) -> dict[str, Any]:
+    """The design block with defaults filled in and every unsafe value replaced by its default."""
+    raw = raw if isinstance(raw, dict) else {}
+    design = dict(DESIGN_DEFAULTS)
+    for key, default in DESIGN_DEFAULTS.items():
+        value = raw.get(key)
+        if value is None or value == "":
+            continue
+        if key.endswith("_color"):
+            if isinstance(value, str) and _COLOR.match(value.strip()):
+                design[key] = value.strip().lower()
+        elif key.endswith("_url"):
+            if isinstance(value, str) and _URL.match(value.strip()):
+                design[key] = value.strip()
+        elif isinstance(default, bool):
+            design[key] = value if isinstance(value, bool) else str(value).lower() in {"1", "true", "yes", "on"}
+        elif isinstance(default, int):
+            try:
+                number = int(float(value))
+            except (TypeError, ValueError):
+                continue
+            low, high = {"font_size": (12, 22), "logo_width": (40, 320), "content_width": (480, 720),
+                         "corner_radius": (0, 28)}[key]
+            design[key] = max(low, min(high, number))
+        else:
+            allowed = {"theme": THEMES, "button_style": BUTTON_STYLES, "font": tuple(FONTS),
+                       "button_align": ("left", "center")}[key]
+            if str(value).lower() in allowed:
+                design[key] = str(value).lower()
+    design["font_stack"] = FONTS[design["font"]]
+    # White or near-black text on the brand color, whichever reads better.
+    design["on_brand_color"] = "#ffffff" if _luminance(design["brand_color"]) < 0.45 else "#111827"
+    design["button_radius"] = {"pill": 999, "square": 0}.get(design["button_style"], 6)
+    return design
+
 
 class TemplateError(Exception):
     """The template folder has a problem; the message says what."""
@@ -142,6 +226,7 @@ class EmailTemplate:
         if not isinstance(defaults, dict):
             raise TemplateError("template.yaml 'defaults:' must be a block of name: value lines.")
         self.defaults: dict[str, Any] = dict(defaults)
+        self.design: dict[str, Any] = clean_design(spec.get("design"))
         self.resolver = LanguageResolver(list(self.translations), self.default_language, use_email_domain)
         self.default_language = self.resolver.default
 
@@ -213,7 +298,7 @@ class EmailTemplate:
                 names |= meta.find_undeclared_variables(self.html_env.parse(source))
             except TemplateSyntaxError:
                 pass
-        return names - {"t", "lang", "dir", "language_choice", "subject", "preheader"}
+        return names - {"t", "lang", "dir", "language_choice", "subject", "preheader", "design"}
 
     def choose_language(self, preferred: object = None, country: object = None, email: str | None = None) -> LanguageChoice:
         return self.resolver.resolve(preferred, country, email)
@@ -229,7 +314,8 @@ class EmailTemplate:
     def _render(self, context: dict[str, Any], choice: LanguageChoice) -> RenderedEmail:
         language = choice.language
         ctx = {**self.defaults, **{k: v for k, v in context.items() if v is not None}}
-        ctx.update(lang=language, dir="rtl" if is_rtl(language) else "ltr", language_choice=choice)
+        ctx.update(lang=language, dir="rtl" if is_rtl(language) else "ltr", language_choice=choice,
+                   design=self.design)
         strings = self.strings_for(language)
 
         html_strings: dict[str, Markup] = {}
@@ -251,3 +337,94 @@ class EmailTemplate:
         else:
             text_out = html_to_text(html_out) + "\n"
         return RenderedEmail(subject=subject, preheader=preheader, html=html_out, text=text_out, choice=choice)
+
+
+# ---------------------------------------------------------------------------- studio model
+# The browser's template studio edits a plain JSON model of template.yaml; these two
+# functions turn one into the other. Keys the studio does not know are kept in "extra".
+MODEL_KEYS = ("name", "description", "default_language", "defaults", "design", "translations")
+
+
+def spec_to_model(spec_text: str) -> dict[str, Any]:
+    """template.yaml text -> the studio's model. Raises TemplateError if the YAML is broken."""
+    spec = _load_spec(spec_text)
+    translations = spec.get("translations") if isinstance(spec.get("translations"), dict) else {}
+    design = clean_design(spec.get("design"))
+    return {
+        "name": str(spec.get("name") or ""),
+        "description": str(spec.get("description") or ""),
+        "default_language": str(spec.get("default_language") or next(iter(translations), "en")),
+        "defaults": {str(k): "" if v is None else v for k, v in (spec.get("defaults") or {}).items()}
+        if isinstance(spec.get("defaults"), dict) else {},
+        "design": {k: design[k] for k in DESIGN_DEFAULTS},
+        "has_design": isinstance(spec.get("design"), dict),
+        "translations": {str(lang): {str(k): "" if v is None else str(v) for k, v in (strings or {}).items()}
+                         for lang, strings in translations.items() if strings is None or isinstance(strings, dict)},
+        "extra": {str(k): v for k, v in spec.items() if k not in MODEL_KEYS},
+    }
+
+
+class _StudioDumper(yaml.SafeDumper):
+    pass
+
+
+def _str_presenter(dumper: yaml.SafeDumper, value: str) -> Any:
+    style = "|" if "\n" in value and not value[:1].isspace() else None
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+_StudioDumper.add_representer(str, _str_presenter)
+
+_YAML_HEADER = """\
+# Made in the polymail template studio. One template, every language:
+# each block under `translations` is one language and uses the same keys; a key missing
+# from a language falls back to the default language. Strings can use contact columns
+# ({{ first_name }}, {{ company }}, any column of your file) and sender values ({{ from_name }}).
+"""
+
+
+def model_to_yaml(model: Any) -> str:
+    """The studio's model -> template.yaml text. Raises TemplateError when the model is unusable."""
+    if not isinstance(model, dict):
+        raise TemplateError("The template model must be an object.")
+    translations = model.get("translations")
+    if not isinstance(translations, dict) or not translations:
+        raise TemplateError("The template needs at least one language.")
+    spec: dict[str, Any] = {}
+    if str(model.get("name") or "").strip():
+        spec["name"] = str(model["name"]).strip()
+    if str(model.get("description") or "").strip():
+        spec["description"] = str(model["description"]).strip()
+    default = str(model.get("default_language") or next(iter(translations)))
+    if default not in translations:
+        raise TemplateError(f"The default language {default!r} has no translation.")
+    spec["default_language"] = default
+    extra = model.get("extra") if isinstance(model.get("extra"), dict) else {}
+    spec.update({str(k): v for k, v in extra.items() if k not in MODEL_KEYS})
+    defaults = model.get("defaults") if isinstance(model.get("defaults"), dict) else {}
+    clean_defaults = {}
+    for key, value in defaults.items():
+        key = str(key).strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            raise TemplateError(f"Default value name {key!r}: use letters, digits and _ only, not starting with a digit.")
+        clean_defaults[key] = value if isinstance(value, (int, float, bool)) else str(value if value is not None else "")
+    if clean_defaults:
+        spec["defaults"] = clean_defaults
+    if model.get("design") is not None:
+        design = clean_design(model.get("design"))
+        spec["design"] = {k: design[k] for k in DESIGN_DEFAULTS}
+    spec["translations"] = {}
+    for lang, strings in translations.items():
+        if not isinstance(strings, dict):
+            raise TemplateError(f"translations.{lang} must be an object of key: text.")
+        block = {}
+        for key, value in strings.items():
+            key = str(key).strip()
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                raise TemplateError(f"Text name {key!r}: use letters, digits and _ only, not starting with a digit.")
+            text = "" if value is None else str(value).replace("\r\n", "\n")
+            block[key] = text
+        spec["translations"][str(lang)] = block
+    text = yaml.dump(spec, Dumper=_StudioDumper, allow_unicode=True, sort_keys=False, width=100000,
+                     default_flow_style=False)
+    return _YAML_HEADER + "\n" + text

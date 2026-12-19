@@ -37,14 +37,15 @@ from polymail.importers import (Contact, ImportErrorWithHint, clean_email, load_
                                 SUPPORTED)
 from polymail.language import LanguageChoice, is_rtl
 from polymail.profile import ProfileError, clean as clean_profile, merged_env, public_view, seal, unseal
-from polymail.render import EmailTemplate, TemplateError
+from polymail.render import EmailTemplate, TemplateError, model_to_yaml, spec_to_model
 from polymail.sender import (ConfigError, FatalSendError, NullTransport, Settings, SmtpSettings, SmtpTransport,
                              _header_text,
                              deliver, prepare_message, settings_from_env, unsubscribe_token)
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
-DEFAULT_TEMPLATE = ROOT / "templates" / "prospect_intro"
+TEMPLATES = ROOT / "templates"
+DEFAULT_TEMPLATE = TEMPLATES / "prospect_intro"
 MAX_BATCH = 200
 MAX_FIELD = 1000  # characters kept per contact field coming from the browser
 SAMPLE = dict(email="jane.doe@example.com", first_name="Jane", last_name="Doe", company="Example Corp",
@@ -204,6 +205,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         MAX_CONTENT_LENGTH=int(float(env.get("MAX_UPLOAD_MB") or 4.4) * 1024 * 1024),
         JSON_SORT_KEYS=False,
     )
+    app.json.sort_keys = False  # keep languages and keys in the order the template gives them
 
     def base_url() -> str:
         configured = env.get("PUBLIC_BASE_URL") or (
@@ -220,12 +222,22 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
     def transport_for(settings: Settings) -> SmtpTransport:
         return SmtpTransport(settings.smtp, smtp_factory, token_fetcher)
 
-    def settings_for(campaign: str = "campaign", sender: Mapping[str, str] | None = None) -> Settings:
-        """Settings for this request: environment variables, overridden by the browser's sender settings."""
+    def settings_for(campaign: str = "campaign", sender: Mapping[str, str] | None = None,
+                     placeholder: bool = False) -> Settings:
+        """Settings for this request: environment variables, overridden by the browser's sender settings.
+
+        With ``placeholder``, a missing sender is replaced by example values, so the template
+        studio can preview before the sender is set up. Never used to send.
+        """
         if sender is None:
             sender = profile() if request.path.startswith("/api/") else {}
+        merged = merged_env(env, sender)
+        if placeholder and "@" not in (merged.get("FROM_EMAIL") or ""):
+            merged.update(FROM_EMAIL="you@example.com", FROM_NAME=merged.get("FROM_NAME") or "Your Name",
+                          SENDER_COMPANY=merged.get("SENDER_COMPANY") or "Your Company",
+                          SENDER_ADDRESS=merged.get("SENDER_ADDRESS") or "1 Example Street, Your City")
         try:
-            settings = settings_from_env(merged_env(env, sender), campaign_id=campaign or "campaign")
+            settings = settings_from_env(merged, campaign_id=campaign or "campaign")
         except ConfigError as exc:
             raise ApiError(str(exc), 503) from exc
         settings.unsubscribe_secret = unsubscribe_secret
@@ -236,9 +248,15 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
     def load_template(payload: Mapping[str, Any] | None, guess_from_domain: bool) -> EmailTemplate:
         payload = payload or {}
         try:
+            if isinstance(payload.get("model"), dict):
+                payload = {**payload, "yaml": model_to_yaml(payload["model"])}
             if payload.get("yaml") or payload.get("html"):
-                return EmailTemplate.from_strings(str(payload.get("yaml") or ""), str(payload.get("html") or ""),
-                                                  str(payload.get("text") or "") or None,
+                html_layout, text_layout = str(payload.get("html") or ""), str(payload.get("text") or "")
+                if not html_layout.strip():  # no layout of its own: the built-in studio design
+                    html_layout = (DEFAULT_TEMPLATE / "layout.html.j2").read_text(encoding="utf-8")
+                    text_layout = (DEFAULT_TEMPLATE / "layout.txt.j2").read_text(encoding="utf-8")
+                return EmailTemplate.from_strings(str(payload.get("yaml") or ""), html_layout,
+                                                  text_layout or None,
                                                   use_email_domain=guess_from_domain)
             return EmailTemplate(DEFAULT_TEMPLATE, use_email_domain=guess_from_domain)
         except TemplateError as exc:
@@ -456,9 +474,58 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             return path.read_text(encoding="utf-8") if path.is_file() else ""
         return jsonify(yaml=read("template.yaml"), html=read("layout.html.j2"), text=read("layout.txt.j2"))
 
+    def starters() -> list[Path]:
+        return sorted((p for p in TEMPLATES.iterdir() if (p / "template.yaml").is_file() and not p.name.startswith("_")),
+                      key=lambda p: (p != DEFAULT_TEMPLATE, p.name))
+
+    @app.get("/api/template/gallery")
+    @api
+    def template_gallery() -> Any:
+        items = []
+        for folder in starters():
+            try:
+                template = EmailTemplate(folder)
+                model = spec_to_model((folder / "template.yaml").read_text(encoding="utf-8"))
+            except TemplateError:
+                continue
+            items.append(dict(id=folder.name, name=template.name, description=model["description"],
+                              languages=template.languages, theme=template.design["theme"],
+                              brand_color=template.design["brand_color"],
+                              background_color=template.design["background_color"]))
+        return jsonify(templates=items)
+
+    @app.get("/api/template/starter/<name>")
+    @api
+    def template_starter(name: str) -> Any:
+        folder = next((p for p in starters() if p.name == name), None)
+        if folder is None:
+            raise ApiError("No such starter template.", 404)
+
+        def read(file: str) -> str:
+            path = folder / file
+            return path.read_text(encoding="utf-8") if path.is_file() else ""
+        return jsonify(yaml=read("template.yaml"), html=read("layout.html.j2"), text=read("layout.txt.j2"))
+
+    @app.post("/api/template/parse")
+    @api
+    def template_parse() -> Any:
+        try:
+            return jsonify(model=spec_to_model(str(body().get("yaml") or "")))
+        except TemplateError as exc:
+            raise ApiError(str(exc)) from exc
+
+    @app.post("/api/template/build")
+    @api
+    def template_build() -> Any:
+        try:
+            return jsonify(yaml=model_to_yaml(body().get("model")))
+        except TemplateError as exc:
+            raise ApiError(str(exc)) from exc
+
     def template_info(template: EmailTemplate) -> dict[str, Any]:
         return dict(name=template.name, languages=template.languages, default_language=template.default_language,
-                    problems=template.check(), variables=sorted(template.variables_used()))
+                    problems=template.check(), variables=sorted(template.variables_used()),
+                    uses_design=any("design." in source for source in template._layout_sources.values()))
 
     @app.post("/api/template/check")
     @api
@@ -508,13 +575,14 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         data = body()
         template = template_from_body(data)
         contact, choice = contact_and_choice(data, template)
-        settings = settings_for(str(data.get("campaign") or "preview"))
+        settings = settings_for(str(data.get("campaign") or "preview"), placeholder=True)
         try:
             prepared = prepare_message(contact, template, settings, choice)
         except TemplateError as exc:
             raise ApiError(f"Template: {exc}") from exc
         msg = prepared.message
         return jsonify(language=choice.language, reason=choice.reason, direction=choice.direction,
+                       placeholder_sender=settings.from_email == "you@example.com",
                        subject=prepared.rendered.subject, preheader=prepared.rendered.preheader,
                        html=prepared.rendered.html, text=prepared.rendered.text,
                        headers={k: str(msg[k]) for k in ("From", "To", "Reply-To", "Subject", "List-Unsubscribe",
@@ -565,7 +633,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             raise ApiError("Give the campaign a name: it keeps re-runs from emailing anyone twice.")
         dry_run = bool(data.get("dry_run"))
         template = template_from_body(data)
-        settings = settings_for(campaign)
+        settings = settings_for(campaign, placeholder=dry_run)
         if not dry_run and not settings.smtp.host:
             raise ApiError("No SMTP server: enter one in Sender settings.", 503)
 

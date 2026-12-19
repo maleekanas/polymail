@@ -4,216 +4,516 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>polymail</title>
+  <meta name="color-scheme" content="light dark">
+  <title>Polymail · Multilingual email campaigns</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M7 11l9 6 9-6M7 10h18v12H7z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><span class="logo" aria-hidden="true">✉</span> polymail <span class="tag">multilingual bulk email</span></div>
-    <div class="who" id="who" hidden>
-      <button type="button" class="link" id="sender-line" title="Sender settings"></button>
-      <button type="button" class="link" id="logout">Sign out</button>
-    </div>
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6h16v12H4z M4 7l8 6 8-6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3L10 14 M21 3l-7 18-4-7-7-4z"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7z M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5 M16 4.3a3.5 3.5 0 010 6.4 M18 14.8c1.8.7 3 2.4 3.5 5.2"/></symbol>
+    <symbol id="i-brush" viewBox="0 0 24 24"><path d="M14 4l6 6-8.5 8.5-6-6z M5.5 12.5L3 21l8.5-2.5"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><path d="M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><path d="M12 21a9 9 0 100-18 9 9 0 000 18z M3 12h18 M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z M8.5 12l2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z M3 13l9 5 9-5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h4v16h-4 M10 8l-4 4 4 4 M6 12h10"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><path d="M3 5h18v11H3z M9 20h6 M12 16v4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M7 3h10v18H7z M11 18h2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 5.7 M20 4v7h-7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14 M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12 M18 6L6 18"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11 M7 10l5 5 5-5 M5 20h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4 M7 9l5-5 5 5 M5 20h14"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16 M4 12h16 M4 17h16"/></symbol>
+  </defs>
+</svg>
+
+<!-- ================================================================== landing (signed out) -->
+<div id="landing" hidden>
+  <header class="land-nav">
+    <a class="brand" href="#top"><span class="brand-mark"><svg><use href="#i-mail"/></svg></span>Polymail</a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#signin" class="btn btn-sm btn-primary js-signin">Sign in</a>
+    </nav>
   </header>
 
-  <!-- Sign in -->
-  <section id="login-view" class="login" hidden>
-    <form id="login-form" class="card narrow">
-      <h1>Sign in</h1>
-      <p class="muted" id="login-hint">Enter the password set in <code>APP_PASSWORD</code>.</p>
-      <label>Password <input type="password" id="password" autocomplete="current-password" required></label>
-      <button type="submit" class="primary">Sign in</button>
-      <p class="error" id="login-error" role="alert"></p>
-    </form>
+  <section class="hero" id="top">
+    <div class="hero-copy">
+      <span class="eyebrow"><svg><use href="#i-globe"/></svg> Multilingual email campaigns</span>
+      <h1>Write once.<br><span class="grad">Reach everyone in their language.</span></h1>
+      <p class="lead">Polymail chooses each contact's language, builds a well-designed email from a single template and sends it
+        through your own email provider: Gmail, Outlook, Microsoft 365 or any SMTP service.</p>
+      <div class="hero-cta">
+        <a href="#signin" class="btn btn-primary btn-lg js-signin">Open your workspace</a>
+        <a href="#how" class="btn btn-ghost btn-lg">See how it works</a>
+      </div>
+      <ul class="hero-points">
+        <li><svg><use href="#i-check"/></svg> Any language, right-to-left too</li>
+        <li><svg><use href="#i-check"/></svg> Your own email account</li>
+        <li><svg><use href="#i-check"/></svg> Dry run before you send</li>
+      </ul>
+    </div>
+
+    <div class="hero-side" id="signin">
+      <div class="float-chip c1">Bonjour Camille,</div>
+      <div class="float-chip c2">Hola, Mateo:</div>
+      <div class="float-chip c3" dir="rtl">مرحبًا سارة،</div>
+      <div class="float-chip c4">Guten Tag,</div>
+      <form id="login-form" class="signin-card">
+        <span class="brand-mark lg"><svg><use href="#i-mail"/></svg></span>
+        <h2>Welcome back</h2>
+        <p class="muted" id="login-hint">Enter the workspace password (<code>APP_PASSWORD</code>).</p>
+        <label class="field"><span>Password</span>
+          <input type="password" id="password" autocomplete="current-password" required placeholder="••••••••••"></label>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+        <p class="error" id="login-error" role="alert"></p>
+        <p class="muted tiny">Only people with the password can open this workspace.</p>
+      </form>
+    </div>
   </section>
 
-  <main id="app-view" hidden>
-    <div id="problems" class="notice" hidden></div>
+  <section class="logos" aria-label="Supported providers">
+    <span>Sends through</span>
+    <b>Gmail</b><b>Outlook</b><b>Microsoft 365</b><b>Yahoo</b><b>iCloud</b><b>Zoho</b><b>SendGrid</b><b>Brevo</b><b>Mailgun</b><b>Amazon SES</b>
+  </section>
 
-    <!-- 0. Sender settings -->
-    <details class="card" id="step-sender">
-      <summary><h2><span class="num">✉</span> Sender settings <span class="muted small" id="sender-summary"></span></h2></summary>
-      <p class="muted">Who the emails come from and the email server (SMTP) that sends them. Pick your provider to fill in
-        the server details. Settings are encrypted by the server and remembered in this browser; the password is never
-        shown again. Fields left empty use the Vercel environment variables, if any.</p>
-      <p class="notice small" id="sender-source" hidden></p>
-      <form id="sender-form" autocomplete="off">
-        <div class="grid2">
-          <fieldset>
-            <legend>From</legend>
-            <label>From address <input type="email" name="from_email" placeholder="you@yourcompany.com" required></label>
-            <label>From name <input type="text" name="from_name" placeholder="Jane Smith" maxlength="200"></label>
-            <label>Reply-to address <span class="muted small">optional</span>
-              <input type="email" name="reply_to" placeholder="same as From"></label>
-            <label>Company <input type="text" name="sender_company" placeholder="Your Company" maxlength="200"></label>
-            <label>Job title <span class="muted small">optional</span><input type="text" name="sender_title" maxlength="200"></label>
-            <label>Phone <span class="muted small">optional</span><input type="text" name="sender_phone" maxlength="200"></label>
-            <label>Postal address <span class="muted small">required by anti-spam law in most countries</span>
-              <input type="text" name="sender_address" placeholder="1 Example Street, 75001 Paris, France" maxlength="300"></label>
-          </fieldset>
-          <fieldset>
-            <legend>Email server (SMTP)</legend>
-            <label>Provider <select name="provider" id="provider"></select></label>
-            <div class="help small" id="provider-help"></div>
-            <div class="grid3">
-              <label class="span2">SMTP server <input type="text" name="smtp_host" placeholder="smtp.example.com" spellcheck="false"></label>
-              <label>Port <input type="text" name="smtp_port" inputmode="numeric" placeholder="587" size="5"></label>
+  <section class="land-section" id="how">
+    <h2 class="section-title">From spreadsheet to inbox in four steps</h2>
+    <p class="section-lead">No code and no new email account: use what you already have.</p>
+    <ol class="steps">
+      <li><span class="step-n">1</span><h3>Connect your sender</h3><p>Pick your provider and the server details are filled in for you. Test the connection before you save.</p></li>
+      <li><span class="step-n">2</span><h3>Import contacts</h3><p>CSV, Excel, ODS, JSON or vCard. Duplicates are merged and each contact gets a language.</p></li>
+      <li><span class="step-n">3</span><h3>Design the email</h3><p>Start from a professional template, write each language side by side, and set your colours and logo.</p></li>
+      <li><span class="step-n">4</span><h3>Preview, test, send</h3><p>See the email on desktop and mobile, send yourself a test, then send in batches you can pause.</p></li>
+    </ol>
+  </section>
+
+  <section class="land-section alt" id="features">
+    <h2 class="section-title">Everything a professional campaign needs</h2>
+    <div class="features">
+      <article><span class="f-icon"><svg><use href="#i-globe"/></svg></span><h3>Automatic language</h3><p>Uses the language column, the country or the email domain, and falls back to your default language.</p></article>
+      <article><span class="f-icon"><svg><use href="#i-brush"/></svg></span><h3>Template studio</h3><p>Themes, brand colours, logo, header image, button styles and fonts, with a live preview.</p></article>
+      <article><span class="f-icon"><svg><use href="#i-server"/></svg></span><h3>Any email provider</h3><p>Presets for 12 providers, Microsoft 365 OAuth, and any other SMTP server you enter yourself.</p></article>
+      <article><span class="f-icon"><svg><use href="#i-layers"/></svg></span><h3>Personal at scale</h3><p>First name, company and any column of your file, with fallbacks when a value is missing.</p></article>
+      <article><span class="f-icon"><svg><use href="#i-send"/></svg></span><h3>Safe sending</h3><p>Dry run, rate limits, pause and resume, a do-not-email list and a downloadable log.</p></article>
+      <article><span class="f-icon"><svg><use href="#i-shield"/></svg></span><h3>Private by design</h3><p>Password-protected, sender settings encrypted, and an unsubscribe link in every email.</p></article>
+    </div>
+  </section>
+
+  <section class="cta-band">
+    <h2>Ready for your next campaign?</h2>
+    <a href="#signin" class="btn btn-light btn-lg js-signin">Sign in</a>
+  </section>
+
+  <footer class="land-foot">Polymail · emails go out through your own email account · follow the anti-spam law where you send (CAN-SPAM, GDPR, CASL)</footer>
+</div>
+
+<!-- ================================================================== app (signed in) -->
+<div id="app" class="shell" hidden>
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="#overview"><span class="brand-mark"><svg><use href="#i-mail"/></svg></span>Polymail</a>
+    <nav class="side-nav" aria-label="Sections">
+      <a href="#overview" data-nav="overview"><svg><use href="#i-home"/></svg><span>Overview</span></a>
+      <a href="#sender" data-nav="sender"><svg><use href="#i-server"/></svg><span>Sender</span><i class="badge" id="nav-sender"></i></a>
+      <a href="#contacts" data-nav="contacts"><svg><use href="#i-users"/></svg><span>Contacts</span><i class="badge" id="nav-contacts"></i></a>
+      <a href="#studio" data-nav="studio"><svg><use href="#i-brush"/></svg><span>Template studio</span><i class="badge" id="nav-studio"></i></a>
+      <a href="#send" data-nav="send"><svg><use href="#i-send"/></svg><span>Send</span><i class="badge" id="nav-send"></i></a>
+    </nav>
+    <div class="side-foot">
+      <button type="button" class="side-btn" id="theme-toggle" title="Light or dark"><svg><use href="#i-moon"/></svg><span id="theme-label">Theme: auto</span></button>
+      <button type="button" class="side-btn" id="logout"><svg><use href="#i-logout"/></svg><span>Sign out</span></button>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button type="button" class="icon-btn only-mobile" id="menu-btn" aria-label="Menu"><svg><use href="#i-menu"/></svg></button>
+      <div class="titles">
+        <h1 id="page-title">Overview</h1>
+        <p class="muted small" id="page-sub"></p>
+      </div>
+      <button type="button" class="sender-pill" id="sender-line" title="Sender settings"></button>
+    </header>
+
+    <div class="content">
+      <div id="problems" class="callout warn" hidden></div>
+
+      <!-- ------------------------------------------------------------ overview -->
+      <section class="view" data-view="overview">
+        <div class="welcome panel">
+          <div>
+            <h2>Your campaign checklist</h2>
+            <p class="muted">Four steps from contact list to sent emails. Your work is kept in this browser.</p>
+          </div>
+          <div class="ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.9" class="ring-bg"/><circle cx="18" cy="18" r="15.9" class="ring-fg" id="ring-fg"/></svg><b id="ring-text">0/4</b></div>
+        </div>
+        <div class="check-grid">
+          <a class="check-card" href="#sender" id="ov-sender"><span class="check-dot"></span><span class="ck-icon"><svg><use href="#i-server"/></svg></span><h3>1 · Sender</h3><p></p><span class="go">Set up →</span></a>
+          <a class="check-card" href="#contacts" id="ov-contacts"><span class="check-dot"></span><span class="ck-icon"><svg><use href="#i-users"/></svg></span><h3>2 · Contacts</h3><p></p><span class="go">Import →</span></a>
+          <a class="check-card" href="#studio" id="ov-studio"><span class="check-dot"></span><span class="ck-icon"><svg><use href="#i-brush"/></svg></span><h3>3 · Template</h3><p></p><span class="go">Open the studio →</span></a>
+          <a class="check-card" href="#send" id="ov-send"><span class="check-dot"></span><span class="ck-icon"><svg><use href="#i-send"/></svg></span><h3>4 · Send</h3><p></p><span class="go">Go to sending →</span></a>
+        </div>
+        <div class="panel tips">
+          <h3>Tips for emails that land in the inbox</h3>
+          <ul>
+            <li>Send from an address on your own domain, set up with SPF, DKIM and DMARC.</li>
+            <li>Keep the subject short (under 60 characters) and avoid spam words like “free” or “guaranteed”.</li>
+            <li>Always send yourself a test and check it on your phone before a real send.</li>
+            <li>Start with small batches and a low rate, and grow from there.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ sender -->
+      <section class="view" data-view="sender" hidden>
+        <p class="callout info small" id="sender-source" hidden></p>
+        <form id="sender-form" autocomplete="off">
+          <div class="grid-2">
+            <fieldset class="panel">
+              <legend>From</legend>
+              <p class="muted small">How you appear in the inbox, and the details shown in the signature and footer.</p>
+              <label class="field"><span>From address</span><input type="email" name="from_email" placeholder="you@yourcompany.com" required></label>
+              <label class="field"><span>From name</span><input type="text" name="from_name" placeholder="Jane Smith" maxlength="200"></label>
+              <label class="field"><span>Reply-to address <em>optional</em></span><input type="email" name="reply_to" placeholder="same as From"></label>
+              <div class="grid-2 tight">
+                <label class="field"><span>Company</span><input type="text" name="sender_company" placeholder="Your Company" maxlength="200"></label>
+                <label class="field"><span>Job title <em>optional</em></span><input type="text" name="sender_title" maxlength="200"></label>
+              </div>
+              <label class="field"><span>Phone <em>optional</em></span><input type="text" name="sender_phone" maxlength="200"></label>
+              <label class="field"><span>Postal address <em>required by anti-spam law in most countries</em></span>
+                <input type="text" name="sender_address" placeholder="1 Example Street, 75001 Paris, France" maxlength="300"></label>
+            </fieldset>
+            <fieldset class="panel">
+              <legend>Email server (SMTP)</legend>
+              <label class="field"><span>Provider</span><select name="provider" id="provider"></select></label>
+              <div class="help small" id="provider-help"></div>
+              <div class="grid-3">
+                <label class="field span-2"><span>SMTP server</span><input type="text" name="smtp_host" placeholder="smtp.example.com" spellcheck="false"></label>
+                <label class="field"><span>Port</span><input type="text" name="smtp_port" inputmode="numeric" placeholder="587"></label>
+              </div>
+              <div class="grid-2 tight">
+                <label class="field"><span>Security</span>
+                  <select name="smtp_security">
+                    <option value="starttls">STARTTLS (port 587)</option>
+                    <option value="ssl">SSL/TLS (port 465)</option>
+                  </select></label>
+                <label class="field"><span>Sign-in</span>
+                  <select name="smtp_auth" id="smtp-auth">
+                    <option value="password">Username and password</option>
+                    <option value="oauth2-microsoft">Microsoft 365 OAuth (app)</option>
+                  </select></label>
+              </div>
+              <label class="field"><span id="username-label">Username</span>
+                <input type="text" name="smtp_username" placeholder="usually your full email address" spellcheck="false" autocomplete="off"></label>
+              <div id="password-fields">
+                <label class="field"><span id="password-label">Password</span>
+                  <input type="password" name="smtp_password" autocomplete="new-password"></label>
+              </div>
+              <div id="oauth-fields" hidden>
+                <label class="field"><span>Directory (tenant) ID</span><input type="text" name="ms_tenant_id" placeholder="xxxxxxxx-xxxx-… or contoso.onmicrosoft.com" spellcheck="false"></label>
+                <label class="field"><span>Application (client) ID</span><input type="text" name="ms_client_id" spellcheck="false"></label>
+                <label class="field"><span>Client secret</span><input type="password" name="ms_client_secret" autocomplete="new-password"></label>
+              </div>
+              <label class="field"><span>Emails per minute</span><input type="text" name="rate_per_minute" inputmode="decimal" placeholder="30"></label>
+            </fieldset>
+          </div>
+          <div class="actionbar">
+            <button type="button" class="btn" id="sender-verify">Test connection</button>
+            <button type="submit" class="btn btn-primary">Save settings</button>
+            <label class="check"><input type="checkbox" id="sender-remember" checked> Remember on this computer</label>
+            <span class="spacer"></span>
+            <button type="button" id="sender-forget" class="btn btn-ghost danger">Forget saved settings</button>
+          </div>
+          <p class="small status" id="sender-status" role="status"></p>
+          <p class="error" id="sender-error" role="alert"></p>
+          <p class="muted tiny">Settings are encrypted by the server and kept in this browser. The password is never shown again.
+            Fields left empty use the Vercel environment variables, if any.</p>
+        </form>
+      </section>
+
+      <!-- ------------------------------------------------------------ contacts -->
+      <section class="view" data-view="contacts" hidden>
+        <form id="import-form" class="panel dropzone">
+          <span class="dz-icon"><svg><use href="#i-upload"/></svg></span>
+          <h3>Drop your contact files here</h3>
+          <p class="muted small">CSV, TSV, TXT, XLS, XLSX, XLSM, ODS, XML, JSON, JSONL or VCF. Several files are merged and duplicates removed.
+            Up to <span id="max-upload">4</span> MB per import.</p>
+          <label class="btn file-btn">Choose files
+            <input type="file" id="files" multiple accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm,.ods,.xml,.json,.jsonl,.ndjson,.vcf" hidden></label>
+          <p class="small" id="file-names"></p>
+          <div class="dz-options">
+            <label class="field inline"><span>Sheet</span><input type="text" id="sheet" placeholder="auto" size="8"></label>
+            <label class="check"><input type="checkbox" id="guess-domain"> Guess language from email domain (.de, .fr…)</label>
+            <button type="submit" class="btn btn-primary">Import</button>
+          </div>
+          <p class="error" id="import-error" role="alert"></p>
+        </form>
+
+        <div id="import-result" hidden>
+          <div class="stats" id="import-stats"></div>
+          <div class="panel">
+            <h3>Language plan</h3>
+            <p class="muted small">How many contacts get each language of the template.</p>
+            <div class="plan-bars" id="plan"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Contacts</h3>
+              <div class="row">
+                <input type="search" id="contact-search" placeholder="Search…" aria-label="Search contacts">
+                <select id="lang-filter" aria-label="Language"><option value="">All languages</option></select>
+              </div>
             </div>
-            <div class="grid2 tight">
-              <label>Security
-                <select name="smtp_security">
-                  <option value="starttls">STARTTLS (port 587)</option>
-                  <option value="ssl">SSL/TLS (port 465)</option>
-                </select></label>
-              <label>Sign-in
-                <select name="smtp_auth" id="smtp-auth">
-                  <option value="password">Username and password</option>
-                  <option value="oauth2-microsoft">Microsoft 365 OAuth (app)</option>
-                </select></label>
+            <div class="table-wrap">
+              <table id="contacts-table">
+                <thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Given</th><th>Country</th><th>Sends in</th><th>Why</th></tr></thead>
+                <tbody></tbody>
+              </table>
             </div>
-            <label><span id="username-label">Username</span>
-              <input type="text" name="smtp_username" placeholder="usually your full email address" spellcheck="false" autocomplete="off"></label>
-            <div id="password-fields">
-              <label><span id="password-label">Password</span>
-                <input type="password" name="smtp_password" autocomplete="new-password"></label>
+            <p class="muted small" id="table-note"></p>
+          </div>
+          <details class="panel" id="rejected-box"><summary id="rejected-summary"></summary><ul class="plain-list" id="rejected"></ul></details>
+          <details class="panel"><summary>Column mapping</summary><div id="columns"></div></details>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ template studio -->
+      <section class="view studio-view" data-view="studio" hidden>
+        <div class="studio-bar">
+          <input type="text" id="tpl-name" class="title-input" placeholder="Template name" aria-label="Template name" maxlength="120">
+          <span class="save-state muted small" id="template-status"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm" id="open-gallery"><svg><use href="#i-grid"/></svg> Templates</button>
+          <button type="button" class="btn btn-sm" id="export-template" title="Download this template"><svg><use href="#i-download"/></svg> Export</button>
+          <label class="btn btn-sm file-btn" title="Load a template file"><svg><use href="#i-upload"/></svg> Import
+            <input type="file" id="import-template" accept=".json,.yaml,.yml" hidden></label>
+        </div>
+
+        <div class="studio">
+          <div class="editor-pane panel">
+            <div class="seg wide" role="tablist" id="studio-tabs">
+              <button type="button" role="tab" data-tab="content" class="active">Content</button>
+              <button type="button" role="tab" data-tab="design">Design</button>
+              <button type="button" role="tab" data-tab="code">Code</button>
             </div>
-            <div id="oauth-fields" hidden>
-              <label>Directory (tenant) ID <input type="text" name="ms_tenant_id" placeholder="xxxxxxxx-xxxx-… or contoso.onmicrosoft.com" spellcheck="false"></label>
-              <label>Application (client) ID <input type="text" name="ms_client_id" spellcheck="false"></label>
-              <label>Client secret <input type="password" name="ms_client_secret" autocomplete="new-password"></label>
+
+            <!-- Content -->
+            <div class="tab-panel" data-panel="content">
+              <div class="lang-bar">
+                <div class="lang-tabs" id="lang-tabs" role="tablist" aria-label="Languages"></div>
+                <select id="add-lang" class="add-lang" aria-label="Add a language"></select>
+              </div>
+              <div class="lang-tools">
+                <label class="check"><input type="checkbox" id="is-default"> Default language</label>
+                <span class="muted small" id="lang-info"></span>
+                <span class="spacer"></span>
+                <button type="button" class="btn btn-xs btn-ghost" id="copy-default">Fill missing from default</button>
+                <button type="button" class="btn btn-xs btn-ghost danger" id="remove-lang">Remove language</button>
+              </div>
+
+              <div class="var-palette">
+                <span class="muted tiny">Click to insert a variable where your cursor is:</span>
+                <div class="chips" id="var-chips"></div>
+              </div>
+
+              <div id="content-fields" class="content-fields"></div>
+
+              <div class="add-field">
+                <input type="text" id="new-key" placeholder="new_text_name" aria-label="Name of a new text" spellcheck="false">
+                <button type="button" class="btn btn-sm" id="add-key"><svg><use href="#i-plus"/></svg> Add text</button>
+              </div>
+
+              <details class="sub" id="defaults-box" open>
+                <summary>Links and placeholder values</summary>
+                <p class="muted small">Used when the contact file has no column with that name. <code>cta_url</code> is the button's link.</p>
+                <div id="defaults-rows"></div>
+                <button type="button" class="btn btn-xs" id="add-default"><svg><use href="#i-plus"/></svg> Add value</button>
+              </details>
             </div>
-            <label>Emails per minute <input type="text" name="rate_per_minute" inputmode="decimal" placeholder="30" size="5"></label>
-          </fieldset>
-        </div>
-        <div class="row wrap">
-          <button type="button" id="sender-verify">Test connection</button>
-          <button type="submit" class="primary">Save</button>
-          <label class="inline small"><input type="checkbox" id="sender-remember" checked> Remember on this computer</label>
-          <button type="button" id="sender-forget" class="ghost danger">Forget saved settings</button>
-        </div>
-        <p class="small" id="sender-status" role="status"></p>
-        <p class="error" id="sender-error" role="alert"></p>
-      </form>
-    </details>
 
-    <!-- 1. Contacts -->
-    <section class="card" id="step-contacts">
-      <h2><span class="num">1</span> Contacts</h2>
-      <p class="muted">CSV, TSV, TXT, XLS, XLSX, XLSM, ODS, XML, JSON, JSONL or VCF. Several files are merged and duplicates removed.
-        Each request can carry up to <span id="max-upload">4</span> MB, so split larger lists.</p>
-      <form id="import-form" class="row wrap">
-        <input type="file" id="files" multiple required
-               accept=".csv,.tsv,.txt,.xls,.xlsx,.xlsm,.ods,.xml,.json,.jsonl,.ndjson,.vcf">
-        <label class="inline">Sheet <input type="text" id="sheet" placeholder="auto" size="8"></label>
-        <label class="inline"><input type="checkbox" id="guess-domain"> Guess language from email domain (.de, .fr…)</label>
-        <button type="submit" class="primary">Import</button>
-      </form>
-      <p class="error" id="import-error" role="alert"></p>
-      <div id="import-result" hidden>
-        <div class="stats" id="import-stats"></div>
-        <h3>Language plan</h3>
-        <div class="chips" id="plan"></div>
-        <details id="rejected-box"><summary id="rejected-summary"></summary><ul id="rejected"></ul></details>
-        <details><summary>Column mapping</summary><div id="columns"></div></details>
-        <div class="row">
-          <label class="inline">Show <select id="lang-filter"><option value="">all languages</option></select></label>
-          <span class="muted" id="table-note"></span>
-        </div>
-        <div class="table-wrap">
-          <table id="contacts-table">
-            <thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Given</th><th>Country</th><th>Sends in</th><th>Why</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+            <!-- Design -->
+            <div class="tab-panel" data-panel="design" hidden>
+              <div class="callout warn small" id="design-warning" hidden>This template's own layout doesn't use the design settings.
+                <button type="button" class="btn btn-xs" id="use-studio-layout">Switch to the studio layout</button></div>
+              <h4 class="group-title">Theme</h4>
+              <div class="themes" id="themes"></div>
 
-    <!-- 2. Template -->
-    <section class="card" id="step-template">
-      <h2><span class="num">2</span> Template</h2>
-      <p class="muted">One design, one block of text per language. Changes are kept in this browser.
-        Use <code>{{ first_name }}</code>, <code>{{ company }}</code> or any column from your file.</p>
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" class="tab active" data-file="yaml">template.yaml</button>
-        <button type="button" role="tab" class="tab" data-file="html">layout.html.j2</button>
-        <button type="button" role="tab" class="tab" data-file="text">layout.txt.j2</button>
-      </div>
-      <textarea id="editor" spellcheck="false" aria-label="Template file"></textarea>
-      <div class="row">
-        <button type="button" id="check-template">Check template</button>
-        <button type="button" id="reset-template" class="ghost">Reset to built-in template</button>
-        <span id="template-status" class="muted"></span>
-      </div>
-      <ul id="template-problems" class="problems"></ul>
-    </section>
+              <h4 class="group-title">Colours</h4>
+              <div class="swatches" id="palette-presets"></div>
+              <div class="color-grid">
+                <label class="color"><input type="color" data-design="brand_color"><span>Brand and buttons</span><code></code></label>
+                <label class="color"><input type="color" data-design="background_color"><span>Background</span><code></code></label>
+                <label class="color"><input type="color" data-design="surface_color"><span>Email card</span><code></code></label>
+                <label class="color"><input type="color" data-design="text_color"><span>Text</span><code></code></label>
+                <label class="color"><input type="color" data-design="muted_color"><span>Secondary text</span><code></code></label>
+              </div>
 
-    <!-- 3. Preview and test -->
-    <section class="card" id="step-preview">
-      <h2><span class="num">3</span> Preview and test</h2>
-      <div class="row wrap">
-        <label class="inline">Language <select id="preview-lang"><option value="">as chosen for the contact</option></select></label>
-        <label class="inline">Contact <select id="preview-contact"><option value="">Sample (Jane Doe)</option></select></label>
-        <button type="button" id="preview-btn" class="primary">Preview</button>
-      </div>
-      <p class="error" id="preview-error" role="alert"></p>
-      <div id="preview-out" hidden>
-        <dl class="headers" id="preview-headers"></dl>
-        <div class="tabs">
-          <button type="button" class="tab active" data-view="html">HTML</button>
-          <button type="button" class="tab" data-view="text">Plain text</button>
-        </div>
-        <iframe id="preview-frame" sandbox title="Email preview"></iframe>
-        <pre id="preview-text" hidden></pre>
-      </div>
-      <form id="test-form" class="row wrap">
-        <label class="inline">Send a test to <input type="email" id="test-to" placeholder="you@example.com" required></label>
-        <button type="submit">Send test</button>
-        <span id="test-status" class="muted"></span>
-      </form>
-    </section>
+              <h4 class="group-title">Typography</h4>
+              <div class="grid-2 tight">
+                <label class="field"><span>Font</span>
+                  <select data-design="font">
+                    <option value="system">System (modern sans)</option><option value="arial">Arial</option>
+                    <option value="helvetica">Helvetica</option><option value="verdana">Verdana</option>
+                    <option value="trebuchet">Trebuchet</option><option value="tahoma">Tahoma</option>
+                    <option value="georgia">Georgia (serif)</option><option value="times">Times (serif)</option>
+                  </select></label>
+                <label class="field"><span>Text size <output data-out="font_size"></output></span>
+                  <input type="range" min="12" max="22" step="1" data-design="font_size"></label>
+              </div>
 
-    <!-- 4. Send -->
-    <section class="card" id="step-send">
-      <h2><span class="num">4</span> Send</h2>
-      <div class="grid2">
-        <div>
-          <label>Campaign name
-            <input type="text" id="campaign" maxlength="100" required>
-          </label>
-          <p class="muted small">Addresses already sent in this campaign are skipped, so you can stop and continue later.</p>
-          <label class="inline"><input type="checkbox" id="dry-run" checked> Dry run (build every email, send nothing)</label>
-          <p class="muted small" id="rate-line"></p>
-        </div>
-        <div>
-          <label>Do not email (unsubscribed, bounced), one address per line
-            <textarea id="suppression" rows="5" spellcheck="false" placeholder="former.client@example.com"></textarea>
-          </label>
-          <button type="button" id="load-unsubscribed" class="ghost small-btn" hidden>Add unsubscribes from the database</button>
-        </div>
-      </div>
-      <div class="row">
-        <button type="button" id="start" class="primary">Start</button>
-        <button type="button" id="pause" hidden>Pause</button>
-        <span id="send-status" class="muted"></span>
-      </div>
-      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
-      <div class="stats" id="send-stats"></div>
-      <p class="error" id="send-error" role="alert"></p>
-      <div class="row wrap">
-        <button type="button" id="download-log" class="ghost">Download log (CSV)</button>
-        <label class="ghost file-btn">Load a previous log<input type="file" id="upload-log" accept=".csv" hidden></label>
-        <button type="button" id="clear-log" class="ghost danger">Forget this campaign's progress</button>
-      </div>
-      <div class="table-wrap short">
-        <table id="log-table">
-          <thead><tr><th>Time</th><th>Email</th><th>Language</th><th>Status</th><th>Detail</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
+              <h4 class="group-title">Images</h4>
+              <label class="field"><span>Logo URL <em>an https:// link to a PNG or JPG</em></span>
+                <input type="url" data-design="logo_url" placeholder="https://yourcompany.com/logo.png" spellcheck="false"></label>
+              <label class="field"><span>Logo width <output data-out="logo_width"></output></span>
+                <input type="range" min="40" max="320" step="4" data-design="logo_width"></label>
+              <label class="field"><span>Header image URL <em>shown at the top in the Classic, Banner and Card themes</em></span>
+                <input type="url" data-design="header_image_url" placeholder="https://yourcompany.com/banner.jpg" spellcheck="false"></label>
 
-  <footer class="foot muted">polymail · emails go out through your own SMTP server · follow the anti-spam law where you send (CAN-SPAM, GDPR, CASL)</footer>
+              <h4 class="group-title">Button</h4>
+              <div class="seg small" data-seg="button_style">
+                <button type="button" data-value="rounded">Rounded</button><button type="button" data-value="pill">Pill</button>
+                <button type="button" data-value="square">Square</button><button type="button" data-value="outline">Outline</button>
+              </div>
+              <div class="seg small" data-seg="button_align">
+                <button type="button" data-value="left">Aligned with text</button><button type="button" data-value="center">Centered</button>
+              </div>
+
+              <h4 class="group-title">Layout</h4>
+              <div class="grid-2 tight">
+                <label class="field"><span>Email width <output data-out="content_width"></output></span>
+                  <input type="range" min="480" max="720" step="10" data-design="content_width"></label>
+                <label class="field"><span>Corner radius <output data-out="corner_radius"></output></span>
+                  <input type="range" min="0" max="28" step="1" data-design="corner_radius"></label>
+              </div>
+              <label class="check"><input type="checkbox" data-design="show_signature"> Show the signature (name, title, company, phone)</label>
+              <div class="row"><button type="button" class="btn btn-xs btn-ghost" id="reset-design">Reset design</button></div>
+            </div>
+
+            <!-- Code -->
+            <div class="tab-panel" data-panel="code" hidden>
+              <p class="muted small">The template's files. Edits here update the Content and Design tabs.
+                Use <code>{{ first_name }}</code>, <code>{{ company }}</code> or any column of your file.</p>
+              <div class="seg small" id="file-tabs">
+                <button type="button" data-file="yaml" class="active">template.yaml</button>
+                <button type="button" data-file="html">layout.html.j2</button>
+                <button type="button" data-file="text">layout.txt.j2</button>
+              </div>
+              <textarea id="editor" spellcheck="false" aria-label="Template file"></textarea>
+              <div class="row">
+                <button type="button" class="btn btn-sm" id="check-template">Check template</button>
+                <button type="button" class="btn btn-sm btn-ghost danger" id="reset-template">Reset to the built-in template</button>
+              </div>
+            </div>
+            <ul id="template-problems" class="problems"></ul>
+          </div>
+
+          <div class="preview-pane">
+            <div class="preview-bar">
+              <div class="seg small icon-seg" id="device">
+                <button type="button" data-device="desktop" class="active" title="Desktop" aria-label="Desktop"><svg><use href="#i-desktop"/></svg></button>
+                <button type="button" data-device="mobile" title="Mobile" aria-label="Mobile"><svg><use href="#i-phone"/></svg></button>
+              </div>
+              <select id="preview-lang" aria-label="Preview language"><option value="">Language as chosen</option></select>
+              <select id="preview-contact" aria-label="Preview contact"><option value="">Sample contact (Jane Doe)</option></select>
+              <div class="seg small" id="view-mode">
+                <button type="button" data-view-mode="html" class="active">HTML</button>
+                <button type="button" data-view-mode="text">Text</button>
+              </div>
+              <button type="button" class="icon-btn" id="preview-btn" title="Refresh preview" aria-label="Refresh preview"><svg><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="inbox-card">
+              <div class="avatar" id="pv-avatar">P</div>
+              <div class="inbox-lines">
+                <div class="pv-from"><b id="pv-from"></b> <span class="muted small" id="pv-addr"></span></div>
+                <div class="pv-subject" id="pv-subject"></div>
+                <div class="muted small pv-pre" id="pv-pre"></div>
+              </div>
+              <span class="lang-pill" id="pv-lang"></span>
+            </div>
+            <p class="callout info tiny" id="pv-placeholder" hidden>Preview with example sender details. Set up the sender to see your own.</p>
+            <p class="error" id="preview-error" role="alert"></p>
+            <div class="frame-wrap" id="frame-wrap">
+              <iframe id="preview-frame" sandbox title="Email preview"></iframe>
+              <pre id="preview-text" hidden></pre>
+            </div>
+            <form id="test-form" class="test-row">
+              <input type="email" id="test-to" placeholder="Send a test to you@example.com" required aria-label="Test address">
+              <button type="submit" class="btn btn-primary btn-sm"><svg><use href="#i-send"/></svg> Send test</button>
+            </form>
+            <p class="small status" id="test-status"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ send -->
+      <section class="view" data-view="send" hidden>
+        <div class="grid-2">
+          <div class="panel">
+            <h3>Campaign</h3>
+            <label class="field"><span>Campaign name</span><input type="text" id="campaign" maxlength="100" required></label>
+            <p class="muted small">Addresses already sent in this campaign are skipped, so you can stop and continue later.</p>
+            <label class="switch"><input type="checkbox" id="dry-run" checked><span class="track"></span> Dry run: build every email, send nothing</label>
+            <p class="muted small" id="rate-line"></p>
+          </div>
+          <div class="panel">
+            <h3>Do not email</h3>
+            <label class="field"><span>Unsubscribed or bounced addresses, one per line</span>
+              <textarea id="suppression" rows="5" spellcheck="false" placeholder="former.client@example.com"></textarea></label>
+            <button type="button" id="load-unsubscribed" class="btn btn-xs" hidden>Add unsubscribes from the database</button>
+          </div>
+        </div>
+        <div class="panel send-panel">
+          <div class="send-head">
+            <button type="button" id="start" class="btn btn-primary btn-lg"><svg><use href="#i-send"/></svg> <span id="start-label">Start</span></button>
+            <button type="button" id="pause" class="btn btn-lg" hidden>Pause</button>
+            <span class="muted" id="send-status"></span>
+          </div>
+          <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+          <div class="stats" id="send-stats"></div>
+          <p class="error" id="send-error" role="alert"></p>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Log</h3>
+            <div class="row">
+              <button type="button" id="download-log" class="btn btn-xs"><svg><use href="#i-download"/></svg> Download CSV</button>
+              <label class="btn btn-xs file-btn"><svg><use href="#i-upload"/></svg> Load a previous log<input type="file" id="upload-log" accept=".csv" hidden></label>
+              <button type="button" id="clear-log" class="btn btn-xs btn-ghost danger">Forget this campaign's progress</button>
+            </div>
+          </div>
+          <div class="table-wrap short">
+            <table id="log-table">
+              <thead><tr><th>Time</th><th>Email</th><th>Language</th><th>Status</th><th>Detail</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- Template gallery -->
+<dialog id="gallery" class="modal">
+  <form method="dialog" class="modal-head">
+    <div><h2>Start from a template</h2><p class="muted small">Each one is fully translated and uses the studio design. It replaces your current template.</p></div>
+    <button class="icon-btn" value="close" aria-label="Close"><svg><use href="#i-x"/></svg></button>
+  </form>
+  <div class="gallery-grid" id="gallery-grid"></div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 </body>
 </html>
