@@ -1644,7 +1644,7 @@ function renderSegments() {
   renderMatches(records);
   const aiOff = !(state.config && state.config.ai && state.config.ai.available);
   $("#ai-build").disabled = aiOff; $("#ai-suggest").disabled = aiOff;
-  if (aiOff) setText("#ai-error", "AI segmentation needs the AI Gateway: add AI_GATEWAY_API_KEY or deploy on Vercel. The rule builder below works without it.");
+  if (aiOff) setText("#ai-error", "AI segmentation needs an AI gateway: add AI_GATEWAY_API_KEY, deploy on Vercel, or connect Neon AI Gateway. The rule builder below works without it.");
 }
 
 function renderSegList(records, fields) {

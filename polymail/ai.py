@@ -1,4 +1,5 @@
-"""AI segmentation through Vercel AI Gateway (OpenAI-compatible Chat Completions, structured output).
+"""AI segmentation through Vercel AI Gateway, falling back to Neon AI Gateway when it is configured
+(both OpenAI-compatible Chat Completions with structured output).
 
 The model never sees a contact. It gets a profile of the list: field names, types, how many contacts fill
 each one, and the most common values of non-personal fields (countries, titles, industries...). It answers
@@ -11,12 +12,16 @@ import json
 import os
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from polymail.segments import OPERATORS, PERSONAL_FIELDS, SegmentError, clean_segment
 
 GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
 DEFAULT_MODEL = "openai/gpt-5.4-mini"
+NEON_DEFAULT_MODEL = "gpt-5-4-mini"
+BILLING_ERRORS = {"customer_verification_required", "insufficient_funds", "insufficient_quota", "payment_required",
+                  "billing_error"}
 TYPES = {"text", "number", "date", "bool"}
 MAX_FIELDS = 120
 MAX_TOP = 12
@@ -131,41 +136,108 @@ def _request_body(mode: str, prompt: str, fields: list[dict[str, Any]], total: i
 Opener = Callable[..., Any]
 
 
-def ai_segments(mode: str, prompt: str, profile: Any, token: str, model: str = DEFAULT_MODEL,
+@dataclass(frozen=True)
+class Gateway:
+    """One OpenAI-compatible Chat Completions endpoint, with its credential and the model id it understands."""
+    name: str
+    url: str
+    token: str = field(repr=False)
+    model: str
+    credential_hint: str
+
+
+def gateways(env: Mapping[str, str], headers: Mapping[str, str] | None = None) -> list[Gateway]:
+    """Configured gateways in the order they are tried: Vercel AI Gateway, then Neon AI Gateway as a fallback."""
+    found = []
+    token = gateway_token(env, headers)
+    if token:
+        found.append(Gateway("Vercel AI Gateway", GATEWAY_URL, token, env.get("AI_MODEL") or DEFAULT_MODEL,
+                             "Check AI_GATEWAY_API_KEY or the project's OIDC setup."))
+    base = (env.get("NEON_AI_GATEWAY_BASE_URL") or "").strip().rstrip("/")
+    neon_token = (env.get("NEON_AI_GATEWAY_TOKEN") or "").strip()
+    if base.startswith("https://") and neon_token:
+        found.append(Gateway("Neon AI Gateway", f"{base}/v1/chat/completions", neon_token,
+                             env.get("NEON_AI_MODEL") or NEON_DEFAULT_MODEL, "Check NEON_AI_GATEWAY_TOKEN."))
+    return found
+
+
+def _error_body(exc: urllib.error.HTTPError) -> tuple[str, str]:
+    """The gateway's own error type and message, if its error body is the usual {"error": {...}} JSON."""
+    try:
+        error = json.loads(exc.read().decode("utf-8", "replace") or "{}").get("error") or {}
+    except (ValueError, OSError, AttributeError):
+        return "", ""
+    if not isinstance(error, dict):
+        return "", str(error)[:300]
+    message = " ".join(str(error.get("message") or "").split())[:300]
+    return str(error.get("type") or error.get("code") or ""), message
+
+
+def _http_error(gateway: Gateway, exc: urllib.error.HTTPError) -> AiError:
+    kind, detail = _error_body(exc)
+    said = f" It said: {detail}" if detail else ""
+    if exc.code == 402 or kind in BILLING_ERRORS:
+        if kind == "customer_verification_required":
+            return AiError(f"{gateway.name} is blocked by a billing setting, not a bad credential: the team must "
+                           f"add a credit card before free AI credit can be used.{said}", 503)
+        return AiError(f"{gateway.name} has no usable credit for this account.{said}", 503)
+    if exc.code in (401, 403):
+        return AiError(f"{gateway.name} refused the credential. {gateway.credential_hint}{said}", 503)
+    if exc.code == 429:
+        return AiError(f"{gateway.name} is busy right now (rate limited). Try again in a minute.", 429)
+    return AiError(f"{gateway.name} answered with an error ({exc.code}).{said}")
+
+
+def _complete(gateway: Gateway, body: dict[str, Any], opener: Opener, timeout: float) -> list[Any]:
+    request = urllib.request.Request(gateway.url, data=json.dumps({**body, "model": gateway.model}).encode(),
+                                     method="POST", headers={"Authorization": f"Bearer {gateway.token}",
+                                                             "Content-Type": "application/json"})
+    try:
+        with opener(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise _http_error(gateway, exc)
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise AiError(f"Could not reach {gateway.name}.")
+    except ValueError:
+        raise AiError(f"{gateway.name} sent an unreadable answer.")
+    try:
+        raw = json.loads(payload["choices"][0]["message"]["content"])["segments"]
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise AiError(f"The AI behind {gateway.name} did not return segments. Try rephrasing.")
+    if not isinstance(raw, list):
+        raise AiError(f"The AI behind {gateway.name} did not return segments. Try rephrasing.")
+    return raw
+
+
+def ai_segments(mode: str, prompt: str, profile: Any, gateways: list[Gateway],
                 opener: Opener = urllib.request.urlopen, timeout: float = 45) -> list[dict[str, Any]]:
-    """Ask the model for segments ('build' one from a description, or 'suggest' several) and validate them."""
+    """Ask the model for segments ('build' one from a description, or 'suggest' several) and validate them.
+
+    Each gateway is tried in order until one answers; if none does, the error names every gateway and its cause.
+    """
     if mode not in ("build", "suggest"):
         raise AiError("mode must be 'build' or 'suggest'", 400)
     prompt = str(prompt or "").strip()[:MAX_PROMPT]
     if mode == "build" and not prompt:
         raise AiError("Describe who you want to reach.", 400)
-    if not token:
-        raise AiError("AI segmentation is not set up: add an AI_GATEWAY_API_KEY, or deploy on Vercel where the "
-                      "project's OIDC token is used. The rule builder works without it.", 503)
+    if not gateways:
+        raise AiError("AI segmentation is not set up: add an AI_GATEWAY_API_KEY (or deploy on Vercel, where the "
+                      "project's OIDC token is used), or connect Neon AI Gateway (NEON_AI_GATEWAY_BASE_URL and "
+                      "NEON_AI_GATEWAY_TOKEN). The rule builder works without it.", 503)
     fields, total = clean_profile(profile)
-    body = json.dumps(_request_body(mode, prompt, fields, total, model)).encode()
-    request = urllib.request.Request(GATEWAY_URL, data=body, method="POST", headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    try:
-        with opener(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise AiError("The AI Gateway refused the credential. Check AI_GATEWAY_API_KEY or the project's OIDC setup.", 503)
-        if exc.code == 402:
-            raise AiError("The AI Gateway has no credit left for this team.", 503)
-        if exc.code == 429:
-            raise AiError("The AI is busy right now (rate limited). Try again in a minute.", 429)
-        raise AiError(f"The AI Gateway answered with an error ({exc.code}). Try again.")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise AiError("Could not reach the AI Gateway. Try again.")
-    except ValueError:
-        raise AiError("The AI Gateway sent an unreadable answer. Try again.")
-    try:
-        content = payload["choices"][0]["message"]["content"]
-        raw = json.loads(content)["segments"]
-    except (KeyError, IndexError, TypeError, ValueError):
-        raise AiError("The AI did not return segments. Try rephrasing.")
+    body = _request_body(mode, prompt, fields, total, gateways[0].model)
+    errors: list[AiError] = []
+    for gateway in gateways:
+        try:
+            raw = _complete(gateway, body, opener, timeout)
+            break
+        except AiError as exc:
+            errors.append(exc)
+    else:
+        statuses = {e.status for e in errors}
+        status = 429 if statuses == {429} else 503 if 503 in statuses else 502
+        raise AiError(" ".join(str(e) for e in errors), status)
     known = [f["name"] for f in fields]
     segments = []
     for item in raw[: 1 if mode == "build" else 6]:

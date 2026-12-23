@@ -6,7 +6,7 @@ import urllib.error
 
 import pytest
 
-from polymail.ai import AiError, ai_segments, clean_profile, gateway_token
+from polymail.ai import AiError, Gateway, ai_segments, clean_profile, gateway_token, gateways
 from polymail.importers import Contact
 from polymail.segments import (SegmentError, clean_segment, contact_record, describe, engagement_from_logs,
                                segment_matches)
@@ -109,6 +109,12 @@ def test_gateway_token_order():
     assert gateway_token({}, {"x-vercel-oidc-token": "oidc"}) == "oidc"
 
 
+VERCEL = Gateway("Vercel AI Gateway", "https://vercel.test/v1/chat/completions", "tok", "openai/gpt-5.4-mini",
+                 "Check AI_GATEWAY_API_KEY.")
+NEON = Gateway("Neon AI Gateway", "https://neon.test/v1/chat/completions", "neon-tok", "gpt-5-4-mini",
+               "Check NEON_AI_GATEWAY_TOKEN.")
+
+
 class FakeGateway:
     def __init__(self, segments=None, error=None):
         self.segments, self.error, self.requests = segments, error, []
@@ -128,7 +134,7 @@ INVALID = {"name": "Bad", "description": "", "match": "all", "rules": [{"field":
 
 def test_ai_segments_validates_model_output():
     fake = FakeGateway([GOOD, INVALID])
-    out = ai_segments("suggest", "", PROFILE, "tok", opener=fake)
+    out = ai_segments("suggest", "", PROFILE, [VERCEL], opener=fake)
     assert out == [{"name": "German Pro", "description": "Pro customers in Germany.", "match": "all",
                     "rules": [{"field": "country", "op": "in", "value": ["DE"]},
                               {"field": "emails_sent", "op": "lt", "value": "3"}]}]
@@ -141,18 +147,84 @@ def test_ai_segments_validates_model_output():
 
 def test_ai_segments_errors():
     with pytest.raises(AiError) as exc:
-        ai_segments("build", "", PROFILE, "tok", opener=FakeGateway([GOOD]))
+        ai_segments("build", "", PROFILE, [VERCEL], opener=FakeGateway([GOOD]))
     assert exc.value.status == 400
     with pytest.raises(AiError) as exc:
-        ai_segments("build", "germans", PROFILE, "", opener=FakeGateway([GOOD]))
+        ai_segments("build", "germans", PROFILE, [], opener=FakeGateway([GOOD]))
     assert exc.value.status == 503
     with pytest.raises(AiError) as exc:
-        ai_segments("build", "x", PROFILE, "tok", opener=FakeGateway([INVALID]))
+        ai_segments("build", "x", PROFILE, [VERCEL], opener=FakeGateway([INVALID]))
     assert exc.value.status == 422
     err = urllib.error.HTTPError("u", 429, "busy", {}, None)
     with pytest.raises(AiError) as exc:
-        ai_segments("build", "x", PROFILE, "tok", opener=FakeGateway(error=err))
+        ai_segments("build", "x", PROFILE, [VERCEL], opener=FakeGateway(error=err))
     assert exc.value.status == 429
+
+
+VERIFY = b'{"error":{"message":"To use free AI Gateway credit, add a credit card in the Vercel dashboard.",' \
+         b'"type":"customer_verification_required"}}'
+
+
+def http_error(code, body=b""):
+    return urllib.error.HTTPError("u", code, "err", {}, io.BytesIO(body))
+
+
+class RoutedGateway:
+    """Fails or answers per gateway URL, so fallback order can be checked."""
+    def __init__(self, errors):
+        self.errors, self.calls = errors, []
+
+    def __call__(self, request, timeout=None):
+        self.calls.append((request.full_url, json.loads(request.data)["model"], request.get_header("Authorization")))
+        if request.full_url in self.errors:
+            raise self.errors[request.full_url]
+        content = json.dumps({"segments": [GOOD]})
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode())
+
+
+def test_billing_block_is_not_reported_as_a_bad_credential():
+    with pytest.raises(AiError) as exc:
+        ai_segments("build", "x", PROFILE, [VERCEL], opener=RoutedGateway({VERCEL.url: http_error(403, VERIFY)}))
+    message = str(exc.value)
+    assert exc.value.status == 503 and "refused the credential" not in message
+    assert "billing" in message and "add a credit card" in message
+    with pytest.raises(AiError) as exc:
+        ai_segments("build", "x", PROFILE, [VERCEL], opener=RoutedGateway({VERCEL.url: http_error(401)}))
+    assert "refused the credential" in str(exc.value)
+
+
+def test_falls_back_to_neon_with_its_own_model_and_token():
+    fake = RoutedGateway({VERCEL.url: http_error(403, VERIFY)})
+    out = ai_segments("build", "x", PROFILE, [VERCEL, NEON], opener=fake)
+    assert out[0]["name"] == "German Pro"
+    assert fake.calls == [(VERCEL.url, "openai/gpt-5.4-mini", "Bearer tok"),
+                          (NEON.url, "gpt-5-4-mini", "Bearer neon-tok")]
+
+
+def test_all_gateways_failing_names_each_cause():
+    fake = RoutedGateway({VERCEL.url: http_error(403, VERIFY), NEON.url: http_error(402)})
+    with pytest.raises(AiError) as exc:
+        ai_segments("build", "x", PROFILE, [VERCEL, NEON], opener=fake)
+    assert exc.value.status == 503
+    assert "Vercel AI Gateway is blocked by a billing setting" in str(exc.value)
+    assert "Neon AI Gateway has no usable credit" in str(exc.value)
+
+
+def test_unusable_answer_does_not_fall_back():
+    with pytest.raises(AiError) as exc:
+        ai_segments("build", "x", PROFILE, [VERCEL, NEON], opener=FakeGateway([INVALID]))
+    assert exc.value.status == 422
+
+
+def test_gateways_from_env():
+    assert gateways({}) == []
+    neon = {"NEON_AI_GATEWAY_BASE_URL": "https://neon.example/ai/", "NEON_AI_GATEWAY_TOKEN": "n"}
+    found = gateways({"AI_GATEWAY_API_KEY": "key", **neon})
+    assert [g.name for g in found] == ["Vercel AI Gateway", "Neon AI Gateway"]
+    assert found[1].url == "https://neon.example/ai/v1/chat/completions" and found[1].model == "gpt-5-4-mini"
+    assert [g.name for g in gateways(neon)] == ["Neon AI Gateway"]
+    assert gateways({"NEON_AI_GATEWAY_BASE_URL": "http://insecure", "NEON_AI_GATEWAY_TOKEN": "n"}) == []
+    assert "token=" not in repr(found[1])
 
 
 def login(client):
