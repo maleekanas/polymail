@@ -439,6 +439,46 @@ tr.st-dry-run td:nth-child(4), tr.st-skipped-suppressed td:nth-child(4) { color:
 .toast.bad::before { background: #f87171; } .toast.warn::before { background: #fbbf24; }
 @keyframes toast { from { opacity: 0; transform: translateY(8px); } }
 
+/* ------------------------------------------------------------------ segments */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ai-panel { border-color: color-mix(in srgb, var(--primary) 35%, var(--line)); background: linear-gradient(var(--card), var(--card)) padding-box; }
+.ai-head { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 12px; }
+.ai-head h3 { margin: 0 0 2px; font-size: 16px; }
+.ai-head p { margin: 0; }
+.ai-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--primary-soft); color: var(--primary); }
+.ai-mark svg { width: 20px; height: 20px; }
+.ai-form { display: flex; flex-direction: column; gap: 10px; }
+.ai-form textarea { width: 100%; resize: vertical; min-height: 64px; font: inherit; }
+.ai-form .row { margin-top: 0; }
+.suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 14px; }
+.suggestions:empty { display: none; }
+.suggestion { display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); }
+.suggestion h4 { margin: 0; font-size: 14.5px; }
+.suggestion p { margin: 0; }
+.suggestion .row { margin-top: auto; padding-top: 6px; }
+.rule-summary { font-family: var(--mono); line-height: 1.5; }
+.seg-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px; align-items: start; }
+.seg-list-panel h3 { margin: 0; font-size: 15px; }
+.seg-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.seg-item { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.seg-item:hover { background: var(--bg-2); }
+.seg-item.active { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 40%, transparent); }
+.seg-item .tiny { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.seg-item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.count-pill { flex: none; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--bg-2); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.seg-editor-head { display: flex; gap: 18px; align-items: flex-end; }
+.field.grow { flex: 1; }
+.seg-count { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 14px; text-align: right; }
+.seg-count b { font-size: 30px; line-height: 1; color: var(--primary); font-variant-numeric: tabular-nums; }
+.seg-match { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ink-2); margin-bottom: 10px; }
+.seg-match select { width: auto; }
+.rules { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.rule-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 8px; align-items: center; padding: 8px; border-radius: var(--radius-sm); background: var(--bg-2); }
+.rule-row select, .rule-row input { width: 100%; min-width: 0; }
+.rule-days { display: flex; align-items: center; gap: 6px; }
+.seg-editor .actionbar { flex-wrap: wrap; }
+.btn.danger { color: var(--bad); }
+
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1180px) {
   .studio { grid-template-columns: 1fr; }
@@ -446,6 +486,9 @@ tr.st-dry-run td:nth-child(4), tr.st-skipped-suppressed td:nth-child(4) { color:
   .check-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 960px) {
+  .seg-layout { grid-template-columns: 1fr; }
+  .rule-row { grid-template-columns: 1fr 1fr auto; }
+  .rule-row > :nth-child(3) { grid-column: 1 / 3; }
   .hero { grid-template-columns: 1fr; gap: 64px; padding-top: 24px; }
   .hero-side { max-width: 440px; width: 100%; margin: 0 auto; }
   .steps { grid-template-columns: repeat(2, 1fr); }
