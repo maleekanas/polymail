@@ -124,10 +124,12 @@ def test_temporary_failure_is_retried_permanent_is_skipped(settings):
         "emily@example.com": [smtplib.SMTPServerDisconnected("dropped")],
     }
     summary = run_campaign(CONTACTS, TEMPLATE, settings, smtp(settings), sleep=lambda s: None)
-    assert summary.counts["sent"] == 2 and summary.counts["failed"] == 1
+    assert summary.counts["sent"] == 2 and summary.counts["bounced"] == 1
     rows = {r["email"]: r for r in read_log(settings) if r["status"] != "skipped-suppressed"}
     assert rows["ana@example.es"]["attempts"] == "2"
-    assert rows["omar@example.sa"]["status"] == "failed" and "550" in rows["omar@example.sa"]["error"]
+    omar = rows["omar@example.sa"]
+    assert omar["status"] == "bounced" and omar["bounce"] == "hard" and "550" in omar["error"]
+    assert "omar@example.sa" in Path(settings.suppression_file).read_text(encoding="utf-8").lower()
     assert rows["emily@example.com"]["status"] == "sent"  # reconnected after the drop
     assert len(FakeSMTP.instances) == 2
 

@@ -38,12 +38,13 @@ from urllib.parse import quote
 
 import yaml
 
+from polymail.deliverability import classify_bounce
 from polymail.importers import Contact, load_email_set
 from polymail.language import LanguageChoice
 from polymail.render import EmailTemplate, RenderedEmail, TemplateError
 
 LOG_FIELDS = ["timestamp", "campaign", "email", "language", "language_reason", "status",
-              "attempts", "message_id", "error", "source"]
+              "attempts", "message_id", "error", "source", "bounce"]
 
 
 class ConfigError(Exception):
@@ -90,6 +91,11 @@ class Settings:
     outbox_dir: str = "outbox/{campaign}"
     use_email_domain_for_language: bool = False
     template_vars: dict[str, Any] = field(default_factory=dict)
+    # Reputation guards: stop when too many addresses bounce, or when servers keep refusing as spam.
+    max_bounce_rate: float = 0.05
+    bounce_min_sample: int = 20
+    stop_after_blocks: int = 3
+    auto_suppress_bounces: bool = True
 
     def path(self, pattern: str) -> Path:
         return Path(pattern.replace("{campaign}", _safe_name(self.campaign_id)))
@@ -199,6 +205,10 @@ def load_settings(path: str | Path, campaign_id: str | None = None) -> Settings:
         outbox_dir=str(campaign.get("outbox_dir", "outbox/{campaign}")),
         use_email_domain_for_language=bool(campaign.get("use_email_domain_for_language", False)),
         template_vars={"from_name": from_name, "from_email": from_email, **sender},
+        max_bounce_rate=float(campaign.get("max_bounce_rate", 0.05)),
+        bounce_min_sample=int(campaign.get("bounce_min_sample", 20)),
+        stop_after_blocks=int(campaign.get("stop_after_blocks", 3)),
+        auto_suppress_bounces=bool(campaign.get("auto_suppress_bounces", True)),
     )
 
 
@@ -296,6 +306,8 @@ def build_message(rendered: RenderedEmail, contact: Contact, settings: Settings,
     if unsubscribe_url.startswith("https://"):
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     msg["X-Campaign-ID"] = _header_text(settings.campaign_id)
+    # Gmail's Feedback Loop groups spam complaints by these fields in Postmaster Tools.
+    msg["Feedback-ID"] = f"{_safe_name(settings.campaign_id)[:60]}:polymail:{_safe_name(domain)[:60]}"
     msg.set_content(rendered.text, charset="utf-8")
     msg.add_alternative(rendered.html, subtype="html", charset="utf-8")
     # After set_content/add_alternative: they move or drop Content-* headers set earlier.
@@ -539,17 +551,30 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _bounce_of(exc: BaseException) -> str:
+    """hard | soft | block | "" for an SMTP rejection (see deliverability.classify_bounce)."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        kinds = {classify_bounce(code, _decode(text)) for code, text in exc.recipients.values()}
+        return next((k for k in ("hard", "block", "soft") if k in kinds), "")
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return classify_bounce(exc.smtp_code, _decode(exc.smtp_error))
+    if isinstance(exc, (smtplib.SMTPServerDisconnected, ConnectionError, TimeoutError, OSError)):
+        return "soft"
+    return ""
+
+
 @dataclass
 class DeliveryResult:
-    status: str  # sent | dry-run | failed
+    status: str  # sent | dry-run | bounced (address does not exist) | failed
     attempts: int
     error: str = ""
+    bounce: str = ""  # hard | soft | block | ""
 
 
 def deliver(msg: EmailMessage, transport: Any, max_retries: int,
             sleep: Callable[[float], None] = time.sleep) -> DeliveryResult:
     """Send one message with retries. Raises FatalSendError when the whole run must stop."""
-    attempts, error = 0, ""
+    attempts, error, bounce = 0, "", ""
     while attempts <= max_retries:
         attempts += 1
         try:
@@ -560,12 +585,54 @@ def deliver(msg: EmailMessage, transport: Any, max_retries: int,
         except Exception as exc:  # noqa: BLE001 - classified below
             error = _describe(exc)
             action = _classify(exc)
+            bounce = _bounce_of(exc)
             if action == "stop":
                 raise FatalSendError(error, attempts=attempts) from exc
             if action == "skip" or attempts > max_retries:
                 break
             sleep(min(2 ** attempts, 60))
-    return DeliveryResult("failed", attempts, error)
+    return DeliveryResult("bounced" if bounce == "hard" else "failed", attempts, error, bounce)
+
+
+class ReputationGuard:
+    """Stops a campaign before it hurts the sender's reputation.
+
+    * Hard bounces above ``max_bounce_rate`` (after ``min_sample`` attempts): the list is old or bought.
+    * ``stop_after_blocks`` refusals in a row (5.7.x, "spam", "blocked"): receivers distrust the sender now,
+      and pushing on makes it worse.
+    """
+
+    def __init__(self, max_bounce_rate: float, min_sample: int, stop_after_blocks: int):
+        self.max_bounce_rate = max_bounce_rate
+        self.min_sample = max(1, min_sample)
+        self.stop_after_blocks = stop_after_blocks
+        self.attempted = self.hard = self.blocks_in_a_row = 0
+
+    def record(self, result: DeliveryResult) -> str:
+        """The reason to stop, or ""."""
+        if result.status == "dry-run":
+            return ""
+        self.attempted += 1
+        self.hard += result.status == "bounced"
+        self.blocks_in_a_row = self.blocks_in_a_row + 1 if result.bounce == "block" else 0
+        if self.stop_after_blocks and self.blocks_in_a_row >= self.stop_after_blocks:
+            return (f"{self.blocks_in_a_row} emails in a row were refused as spam or by policy. Stop and check the "
+                    "domain authentication (SPF, DKIM, DMARC) and the content before sending more.")
+        if (self.max_bounce_rate > 0 and self.attempted >= self.min_sample
+                and self.hard / self.attempted > self.max_bounce_rate):
+            return (f"{self.hard} of {self.attempted} addresses bounced ({100 * self.hard / self.attempted:.0f}%, above "
+                    f"{100 * self.max_bounce_rate:.0f}%). Clean the list before sending more: a high bounce rate "
+                    "damages your sender reputation.")
+        return ""
+
+
+def append_suppressed(path: str | Path, email: str) -> None:
+    """Add an address to a plain-text suppression list (one address per line)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    needs_newline = path.is_file() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(("\n" if needs_newline else "") + f"{email}\n")
 
 
 @dataclass
@@ -595,6 +662,7 @@ def run_campaign(
     suppressed = load_email_set(settings.suppression_file)
     log = SendLog(settings.path(settings.log_file), settings.campaign_id)
     interval = 60.0 / settings.rate_per_minute if settings.rate_per_minute > 0 else 0.0
+    guard = ReputationGuard(settings.max_bounce_rate, settings.bounce_min_sample, settings.stop_after_blocks)
     last_send = None
     processed = 0
     wanted = {lang.lower() for lang in only_languages} if only_languages else None
@@ -636,13 +704,20 @@ def run_campaign(
                 raise
             last_send = clock()
             summary.counts[result.status] += 1
-            if result.status != "failed":
+            if result.status not in {"failed", "bounced"}:
                 summary.by_language[choice.language] += 1
             log.write(**base_row, status=result.status, attempts=result.attempts,
-                      message_id=msg["Message-ID"], error=result.error)
+                      message_id=msg["Message-ID"], error=result.error, bounce=result.bounce)
+            if result.status == "bounced" and settings.auto_suppress_bounces:
+                suppressed.add(key)
+                if settings.suppression_file:
+                    append_suppressed(settings.suppression_file, contact.email)
             if on_progress:
                 on_progress(processed, contact, choice.language,
                             result.status if not result.error else f"{result.status}: {result.error}")
+            stop = guard.record(result)
+            if stop:
+                raise FatalSendError(stop)
     except FatalSendError as exc:
         summary.stopped_reason = str(exc)
     except KeyboardInterrupt:
