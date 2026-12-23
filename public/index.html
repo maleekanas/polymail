@@ -8,6 +8,7 @@
   <title>Polymail · Multilingual email campaigns</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M7 11l9 6 9-6M7 10h18v12H7z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <script src="/segments.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -33,6 +34,8 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11 M7 10l5 5 5-5 M5 20h14"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4 M7 9l5-5 5 5 M5 20h14"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 21a9 9 0 100-18 9 9 0 000 18z M12 16a4 4 0 100-8 4 4 0 000 8z M12 12h.01"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16 M4 12h16 M4 17h16"/></symbol>
   </defs>
 </svg>
@@ -127,6 +130,7 @@
       <a href="#overview" data-nav="overview"><svg><use href="#i-home"/></svg><span>Overview</span></a>
       <a href="#sender" data-nav="sender"><svg><use href="#i-server"/></svg><span>Sender</span><i class="badge" id="nav-sender"></i></a>
       <a href="#contacts" data-nav="contacts"><svg><use href="#i-users"/></svg><span>Contacts</span><i class="badge" id="nav-contacts"></i></a>
+      <a href="#segments" data-nav="segments"><svg><use href="#i-target"/></svg><span>Segments</span><i class="badge" id="nav-segments"></i></a>
       <a href="#studio" data-nav="studio"><svg><use href="#i-brush"/></svg><span>Template studio</span><i class="badge" id="nav-studio"></i></a>
       <a href="#deliverability" data-nav="deliverability"><svg><use href="#i-shield"/></svg><span>Deliverability</span><i class="badge" id="nav-deliverability"></i></a>
       <a href="#send" data-nav="send"><svg><use href="#i-send"/></svg><span>Send</span><i class="badge" id="nav-send"></i></a>
@@ -288,6 +292,72 @@
           </div>
           <details class="panel" id="rejected-box"><summary id="rejected-summary"></summary><ul class="plain-list" id="rejected"></ul></details>
           <details class="panel"><summary>Column mapping</summary><div id="columns"></div></details>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ segments -->
+      <section class="view" data-view="segments" hidden>
+        <p class="callout info small" id="seg-empty">Import contacts first. Segments filter them by attributes (country, title, any column of your file),
+          behaviour columns such as opens, clicks or last purchase, and send history from this browser.</p>
+
+        <div class="panel ai-panel">
+          <div class="ai-head">
+            <span class="ai-mark"><svg><use href="#i-spark"/></svg></span>
+            <div>
+              <h3>Describe who you want to reach</h3>
+              <p class="muted small">The AI sees field names and common values only, never addresses or names, and answers with rules you can edit.</p>
+            </div>
+          </div>
+          <form id="ai-form" class="ai-form">
+            <label class="sr-only" for="ai-prompt">Audience description</label>
+            <textarea id="ai-prompt" rows="2" maxlength="1000" placeholder="e.g. Engaged buyers in Germany or Austria we have not emailed in the last month"></textarea>
+            <div class="row">
+              <button type="submit" class="btn btn-primary" id="ai-build"><svg><use href="#i-spark"/></svg> Build segment</button>
+              <button type="button" class="btn" id="ai-suggest">Suggest segments for my list</button>
+            </div>
+          </form>
+          <p class="error" id="ai-error" role="alert"></p>
+          <div class="suggestions" id="ai-suggestions" aria-live="polite"></div>
+        </div>
+
+        <div class="seg-layout">
+          <div class="panel seg-list-panel">
+            <div class="panel-head">
+              <h3>Saved segments</h3>
+              <button type="button" class="btn btn-xs" id="seg-new"><svg><use href="#i-plus"/></svg> New</button>
+            </div>
+            <ul class="seg-list" id="seg-list"></ul>
+          </div>
+
+          <div class="panel seg-editor">
+            <div class="seg-editor-head">
+              <label class="field grow"><span>Segment name</span><input type="text" id="seg-name" maxlength="80" placeholder="Untitled segment"></label>
+              <div class="seg-count" aria-live="polite"><b id="seg-count">0</b><span class="muted small" id="seg-count-of">contacts</span></div>
+            </div>
+            <label class="field"><span>Description <em>optional</em></span><input type="text" id="seg-desc" maxlength="300" placeholder="Who is in it and why they get their own message"></label>
+            <div class="seg-match">
+              <span>Contacts matching</span>
+              <select id="seg-match" aria-label="Match"><option value="all">all</option><option value="any">any</option></select>
+              <span>of these rules</span>
+            </div>
+            <div class="rules" id="seg-rules"></div>
+            <div class="actionbar">
+              <button type="button" class="btn btn-xs" id="seg-add-rule"><svg><use href="#i-plus"/></svg> Add rule</button>
+              <span class="spacer"></span>
+              <button type="button" class="btn btn-ghost danger btn-xs" id="seg-delete">Delete</button>
+              <button type="button" class="btn btn-xs" id="seg-export"><svg><use href="#i-download"/></svg> Export CSV</button>
+              <button type="button" class="btn btn-primary" id="seg-save">Save segment</button>
+              <button type="button" class="btn" id="seg-use">Send to this segment →</button>
+            </div>
+            <p class="small status" id="seg-status" role="status"></p>
+            <div class="table-wrap short">
+              <table id="seg-table">
+                <thead><tr><th>Email</th><th>Name</th><th>Company</th><th>Country</th><th>Sends in</th><th>Emails sent</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <p class="muted small" id="seg-table-note"></p>
+          </div>
         </div>
       </section>
 
@@ -545,6 +615,8 @@
           <div class="panel">
             <h3>Campaign</h3>
             <label class="field"><span>Campaign name</span><input type="text" id="campaign" maxlength="100" required></label>
+            <label class="field"><span>Audience</span><select id="audience"><option value="">All contacts</option></select></label>
+            <p class="muted small" id="audience-line"></p>
             <p class="muted small">Addresses already sent in this campaign are skipped, so you can stop and continue later.</p>
             <label class="switch"><input type="checkbox" id="dry-run" checked><span class="track"></span> Dry run: build every email, send nothing</label>
             <p class="muted small" id="rate-line"></p>

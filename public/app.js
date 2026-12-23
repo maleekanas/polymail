@@ -163,6 +163,7 @@ const VIEWS = {
   overview: ["Overview", "Your campaign at a glance."],
   sender: ["Sender", "Who the emails come from and the email server that sends them."],
   contacts: ["Contacts", "Import the people to email. Each one gets the best language of your template."],
+  segments: ["Segments", "Target the right people with rules on attributes, behaviour and engagement, or let AI build them."],
   studio: ["Template studio", "Write every language, design the email and check it live."],
   deliverability: ["Deliverability", "Protect inbox placement: authenticate your domain, clean the list and check the content."],
   send: ["Send", "Dry-run, then send in batches. You can pause and continue at any time."],
@@ -181,6 +182,7 @@ function route() {
   if (name === "studio") refreshPreview();
   if (name === "overview") refreshOverview();
   if (name === "deliverability") renderDeliverability();
+  if (name === "segments") renderSegments();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -198,6 +200,8 @@ async function startApp() {
   $("#suppression").value = load("polymail:suppression", "");
   $("#guess-domain").checked = !!load("polymail:options", {}).guess_from_domain;
   $("#campaign").value = load("polymail:campaign", "") || `campaign-${new Date().toISOString().slice(0, 10)}`;
+  fillAudience();
+  badge("#nav-segments", state.segments.length ? String(state.segments.length) : "");
   loadCampaignLog();
   if (!VIEWS[location.hash.slice(1)]) history.replaceState(null, "", "#overview");
   route();
@@ -519,6 +523,8 @@ async function importFiles() {
     const result = await api("/api/inspect", { method: "POST", form });
     state.contacts = result.contacts;
     renderImport(result);
+    state.suggestions = []; $("#ai-suggestions").replaceChildren();
+    updateSendStats();
     toast(`${plural(result.contacts.length, "contact")} imported`);
   } catch (err) {
     setText("#import-error", err.message);
@@ -1284,7 +1290,7 @@ function suppressedSet() {
 }
 function remainingCount() {
   const sent = sentSet(), blocked = suppressedSet();
-  return state.contacts.filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email))).length;
+  return audienceContacts().filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email))).length;
 }
 $("#suppression").addEventListener("input", () => { store("polymail:suppression", $("#suppression").value); updateSendStats(); });
 
@@ -1310,7 +1316,9 @@ function updateSendStats() {
     stat("dry run", counts["dry-run"] || 0), stat("failed", counts.failed || 0, counts.failed ? "bad" : ""),
     stat("bounced", counts.bounced || 0, counts.bounced ? "bad" : ""),
     stat("skipped", (counts["skipped-suppressed"] || 0), ""));
-  const total = state.contacts.length;
+  const total = audienceContacts().length;
+  const seg = audienceSegment();
+  setText("#audience-line", seg ? `${plural(total, "contact")} of ${state.contacts.length} match “${seg.name}”. Only they are emailed.` : "");
   $("#bar").style.width = total ? `${Math.round(100 * (total - remaining) / total)}%` : "0";
   refreshOverview();
 }
@@ -1550,6 +1558,319 @@ function renderContent() {
   });
 }
 
+// ------------------------------------------------------------------ segments
+const SEG_KEY = "polymail:segments";
+const BUILTIN_FIELDS = [
+  ["Contact", [["country", "Country"], ["title", "Job title"], ["company", "Company"], ["send_language", "Sends in (language)"],
+    ["language", "Given language"], ["email_domain", "Email domain"], ["source", "Source file"]]],
+  ["Send history", [["emails_sent", "Emails sent", "number"], ["last_emailed", "Last emailed", "date"],
+    ["campaigns", "Campaigns received"], ["failed_sends", "Failed sends", "number"], ["unsubscribed", "On do-not-email list", "bool"]]],
+];
+const BUILTIN = new Map(BUILTIN_FIELDS.flatMap(([, f]) => f.map(([name, label, type]) => [name, { label, type: type || "text" }])));
+const PERSONAL = new Set(["email", "first_name", "last_name", "full_name"]);
+
+state.segments = load(SEG_KEY, []);
+state.seg = null;            // the segment open in the editor
+state.suggestions = [];
+
+function blankSegment() { return { id: "", name: "", description: "", match: "all", rules: [{ field: "country", op: "is", value: "" }] }; }
+
+// Send history from every campaign log kept in this browser.
+function engagement() {
+  const rows = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith("polymail:log:")) rows.push(...load(key, []));
+    }
+  } catch { /* storage unavailable */ }
+  return Segments.engagementFromLogs(rows);
+}
+
+function contactRecords() {
+  const eng = engagement(), blocked = suppressedSet();
+  return state.contacts.map((c) => ({ contact: c, record: Segments.contactRecord(c, eng.get(lower(c.email)), blocked.has(lower(c.email))) }));
+}
+
+// Every field a rule can use, with its type and (non-personal) common values.
+function fieldCatalog(records) {
+  const extra = new Set();
+  state.contacts.forEach((c) => Object.keys(c.extra || {}).forEach((k) => { if (!BUILTIN.has(k) && !PERSONAL.has(k)) extra.add(k); }));
+  const names = [...BUILTIN.keys(), ...[...extra].sort((a, b) => a.localeCompare(b))];
+  return names.map((name) => {
+    const values = records.map((r) => r.record[name] ?? "");
+    const type = BUILTIN.has(name) ? BUILTIN.get(name).type : Segments.inferType(values);
+    const counts = new Map();
+    values.forEach((v) => { const s = String(v).trim(); if (s) counts.set(s, (counts.get(s) || 0) + 1); });
+    const entry = { name, label: BUILTIN.has(name) ? BUILTIN.get(name).label : name, type, group: BUILTIN.has(name) ? "" : "Your columns",
+      filled: values.filter((v) => String(v).trim()).length, distinct: counts.size };
+    if (type === "text" || type === "bool") {
+      entry.top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([value, count]) => ({ value, count }));
+    } else if (type === "number" || type === "date") {
+      const sorted = [...counts.keys()].sort(type === "number" ? (a, b) => Segments.asNumber(a) - Segments.asNumber(b) : undefined);
+      if (sorted.length) { entry.min = sorted[0]; entry.max = sorted[sorted.length - 1]; }
+    }
+    return entry;
+  });
+}
+
+function matching(segment, records) {
+  return records.filter((r) => Segments.segmentMatches(segment, r.record));
+}
+
+function opValueLabel(rule, fields) {
+  const f = fields.find((x) => x.name === rule.field);
+  const label = f ? f.label : rule.field;
+  const op = Segments.OP_LABELS[rule.op] || rule.op;
+  const value = Array.isArray(rule.value) ? rule.value.join(", ") : rule.value;
+  if (rule.op.includes("within_last_days")) return `${label} ${op.replace("…", value)}`;
+  return Segments.OPERATORS[rule.op] === "none" ? `${label} ${op}` : `${label} ${op} ${value}`;
+}
+
+function describeSegment(segment, fields) {
+  const rules = segment.rules.filter(Segments.isComplete);
+  if (!rules.length) return "Everyone";
+  return rules.map((r) => opValueLabel(r, fields)).join(segment.match === "any" ? " or " : " and ");
+}
+
+function renderSegments() {
+  const has = state.contacts.length > 0;
+  $("#seg-empty").hidden = has;
+  if (!state.seg) state.seg = state.segments[0] ? structuredClone(state.segments[0]) : blankSegment();
+  const records = contactRecords();
+  const fields = fieldCatalog(records);
+  renderSegList(records, fields);
+  renderEditor(fields);
+  renderMatches(records);
+  const aiOff = !(state.config && state.config.ai && state.config.ai.available);
+  $("#ai-build").disabled = aiOff; $("#ai-suggest").disabled = aiOff;
+  if (aiOff) setText("#ai-error", "AI segmentation needs the AI Gateway: add AI_GATEWAY_API_KEY or deploy on Vercel. The rule builder below works without it.");
+}
+
+function renderSegList(records, fields) {
+  const list = $("#seg-list");
+  list.replaceChildren();
+  if (!state.segments.length) { list.append(el("li", "No saved segments yet.", "muted small")); }
+  state.segments.forEach((s) => {
+    const li = el("li");
+    const b = el("button", null, "seg-item" + (state.seg && state.seg.id === s.id ? " active" : ""));
+    b.type = "button";
+    const head = el("span", null, "seg-item-head");
+    head.append(el("b", s.name || "Untitled"), el("span", String(matching(s, records).length), "count-pill"));
+    b.append(head, el("span", describeSegment(s, fields), "muted tiny"));
+    b.addEventListener("click", () => { state.seg = structuredClone(s); setText("#seg-status", ""); renderSegments(); });
+    li.append(b); list.append(li);
+  });
+  badge("#nav-segments", state.segments.length ? String(state.segments.length) : "");
+}
+
+function fieldSelect(rule, fields) {
+  const select = el("select"); select.setAttribute("aria-label", "Field");
+  const groups = [...BUILTIN_FIELDS.map(([g, f]) => [g, f.map(([n]) => n)]),
+    ["Your columns", fields.filter((f) => f.group).map((f) => f.name)]];
+  if (rule.field && !fields.some((f) => f.name === rule.field)) groups.push(["Not in this list", [rule.field]]);
+  groups.forEach(([g, names]) => {
+    if (!names.length) return;
+    const og = document.createElement("optgroup"); og.label = g;
+    names.forEach((n) => {
+      const f = fields.find((x) => x.name === n);
+      const o = el("option", f ? f.label : n); o.value = n; og.append(o);
+    });
+    select.append(og);
+  });
+  select.value = rule.field;
+  return select;
+}
+
+function renderEditor(fields) {
+  const s = state.seg;
+  if (document.activeElement !== $("#seg-name")) $("#seg-name").value = s.name;
+  if (document.activeElement !== $("#seg-desc")) $("#seg-desc").value = s.description || "";
+  $("#seg-match").value = s.match;
+  $("#seg-delete").hidden = !s.id;
+  const box = $("#seg-rules");
+  box.replaceChildren();
+  s.rules.forEach((rule, i) => {
+    const f = fields.find((x) => x.name === rule.field) || { type: "text", top: [] };
+    const row = el("div", null, "rule-row");
+    const fsel = fieldSelect(rule, fields);
+    fsel.addEventListener("change", () => {
+      const nf = fields.find((x) => x.name === fsel.value) || { type: "text" };
+      const ops = Segments.OPS_BY_TYPE[nf.type];
+      s.rules[i] = { field: fsel.value, op: ops.includes(rule.op) ? rule.op : ops[0], value: "" };
+      segChanged(true);
+    });
+    const osel = el("select"); osel.setAttribute("aria-label", "Condition");
+    const ops = [...Segments.OPS_BY_TYPE[f.type]];
+    if (!ops.includes(rule.op)) ops.push(rule.op);
+    ops.forEach((op) => { const o = el("option", Segments.OP_LABELS[op]); o.value = op; osel.append(o); });
+    osel.value = rule.op;
+    osel.addEventListener("change", () => {
+      const wasList = Segments.OPERATORS[rule.op] === "list", isList = Segments.OPERATORS[osel.value] === "list";
+      rule.op = osel.value;
+      if (wasList !== isList) rule.value = isList ? (rule.value ? [String(rule.value)] : []) : (Array.isArray(rule.value) ? rule.value[0] || "" : rule.value);
+      segChanged(true);
+    });
+    row.append(fsel, osel);
+    const kind = Segments.OPERATORS[rule.op];
+    if (kind !== "none") {
+      const input = el("input"); input.setAttribute("aria-label", "Value");
+      input.type = kind === "date" ? "date" : "text";
+      if (kind === "days" || kind === "number") input.inputMode = "decimal";
+      input.placeholder = kind === "list" ? "values, separated by commas" : kind === "days" ? "days" : kind === "number" ? "number" : "value";
+      input.value = Array.isArray(rule.value) ? rule.value.join(", ") : (rule.value ?? "");
+      if ((kind === "text" || kind === "list") && f.top && f.top.length) {
+        const dl = el("datalist"); dl.id = `seg-dl-${i}`;
+        f.top.forEach((t) => { const o = el("option"); o.value = t.value; dl.append(o); });
+        input.setAttribute("list", dl.id); row.append(dl);
+      }
+      input.addEventListener("input", () => {
+        rule.value = kind === "list" ? input.value.split(",").map((v) => v.trim()).filter(Boolean) : input.value;
+        segChanged(false);
+      });
+      if (kind === "days") { const wrap = el("span", null, "rule-days"); wrap.append(input, el("span", "days", "muted small")); row.append(wrap); }
+      else row.append(input);
+    } else row.append(el("span", null, "rule-spacer"));
+    const del = el("button", null, "icon-btn"); del.type = "button"; del.setAttribute("aria-label", "Remove rule"); del.append(icon("x"));
+    del.addEventListener("click", () => { s.rules.splice(i, 1); segChanged(true); });
+    row.append(del);
+    box.append(row);
+  });
+  if (!s.rules.length) box.append(el("p", "No rules: the segment contains every contact.", "muted small"));
+  $("#seg-add-rule").disabled = s.rules.length >= 20;
+}
+
+function renderMatches(records) {
+  const rows = matching(state.seg, records);
+  setText("#seg-count", String(rows.length));
+  setText("#seg-count-of", records.length ? `of ${plural(records.length, "contact")} · ${Math.round(100 * rows.length / records.length)}%` : "contacts");
+  const body = $("#seg-table tbody");
+  body.replaceChildren();
+  rows.slice(0, 100).forEach(({ contact: c, record }) => {
+    const tr = el("tr");
+    [c.email, record.full_name, c.company, c.country].forEach((v) => tr.append(el("td", v)));
+    const td = el("td"); td.append(el("span", c.chosen, "lang-tag")); tr.append(td);
+    tr.append(el("td", record.emails_sent === "0" ? "never" : `${record.emails_sent} · last ${record.last_emailed}`));
+    body.append(tr);
+  });
+  setText("#seg-table-note", rows.length > 100 ? `Showing 100 of ${rows.length}.` : "");
+}
+
+const refreshMatchesSoon = debounce(() => { const records = contactRecords(); renderMatches(records); renderSegList(records, fieldCatalog(records)); }, 150);
+function segChanged(rerender) {
+  setText("#seg-status", state.seg.id ? "Unsaved changes." : "");
+  if (rerender) renderSegments(); else refreshMatchesSoon();
+}
+
+$("#seg-name").addEventListener("input", () => { state.seg.name = $("#seg-name").value; segChanged(false); });
+$("#seg-desc").addEventListener("input", () => { state.seg.description = $("#seg-desc").value; segChanged(false); });
+$("#seg-match").addEventListener("change", () => { state.seg.match = $("#seg-match").value; segChanged(false); });
+$("#seg-add-rule").addEventListener("click", () => {
+  const last = state.seg.rules[state.seg.rules.length - 1];
+  state.seg.rules.push({ field: last ? last.field : "country", op: "is", value: "" });
+  segChanged(true);
+});
+$("#seg-new").addEventListener("click", () => { state.seg = blankSegment(); setText("#seg-status", ""); renderSegments(); $("#seg-name").focus(); });
+
+function saveSegment() {
+  const s = state.seg;
+  s.name = s.name.trim() || "Untitled segment";
+  s.rules = s.rules.filter(Segments.isComplete);
+  if (!s.id) s.id = crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
+  const i = state.segments.findIndex((x) => x.id === s.id);
+  if (i >= 0) state.segments[i] = structuredClone(s); else state.segments.push(structuredClone(s));
+  store(SEG_KEY, state.segments);
+  fillAudience();
+  setText("#seg-status", `Saved “${s.name}”.`);
+  renderSegments();
+}
+$("#seg-save").addEventListener("click", saveSegment);
+
+$("#seg-delete").addEventListener("click", () => {
+  if (!state.seg.id || !confirm(`Delete the segment “${state.seg.name}”? Contacts are not affected.`)) return;
+  state.segments = state.segments.filter((x) => x.id !== state.seg.id);
+  store(SEG_KEY, state.segments);
+  state.seg = null; fillAudience(); renderSegments();
+});
+
+$("#seg-export").addEventListener("click", () => {
+  const rows = matching(state.seg, contactRecords());
+  const cols = ["email", "first_name", "last_name", "company", "country", "title", "send_language", "emails_sent", "last_emailed"];
+  const quote = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const csv = [cols.join(","), ...rows.map((r) => cols.map((c) => quote(r.record[c])).join(","))].join("\r\n");
+  const name = (state.seg.name || "segment").replace(/[^\w-]+/g, "-").toLowerCase();
+  download(`${name}.csv`, "\ufeff" + csv, "text/csv;charset=utf-8");
+});
+
+$("#seg-use").addEventListener("click", () => {
+  if (!state.seg.id || $("#seg-status").textContent === "Unsaved changes.") saveSegment();
+  $("#audience").value = state.seg.id;
+  audienceChanged();
+  location.hash = "#send";
+});
+
+// ---------- AI
+function aiProfile() {
+  const records = contactRecords();
+  return { total: records.length, fields: fieldCatalog(records).map(({ group, ...f }) => f) };
+}
+
+async function askAi(mode, button) {
+  setText("#ai-error", "");
+  if (!state.contacts.length) { setText("#ai-error", "Import contacts first (Contacts page)."); return null; }
+  busy(button, true, mode === "build" ? "Building…" : "Thinking…");
+  try {
+    const r = await api("/api/segments/ai", { method: "POST", json: { mode, prompt: $("#ai-prompt").value, profile: aiProfile() } });
+    return r.segments;
+  } catch (err) { setText("#ai-error", err.message); return null; }
+  finally { busy(button, false); }
+}
+
+$("#ai-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!$("#ai-prompt").value.trim()) { setText("#ai-error", "Describe who you want to reach."); $("#ai-prompt").focus(); return; }
+  const segs = await askAi("build", $("#ai-build"));
+  if (!segs) return;
+  state.seg = { id: "", ...segs[0] };
+  renderSegments();
+  setText("#seg-status", "Built by AI. Check the rules and the matching contacts, then save.");
+  $(".seg-editor").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+$("#ai-prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    e.preventDefault(); $("#ai-form").requestSubmit();
+  }
+});
+
+$("#ai-suggest").addEventListener("click", async () => {
+  const segs = await askAi("suggest", $("#ai-suggest"));
+  if (!segs) return;
+  state.suggestions = segs;
+  renderSuggestions();
+});
+
+function renderSuggestions() {
+  const box = $("#ai-suggestions");
+  box.replaceChildren();
+  const records = contactRecords(), fields = fieldCatalog(records);
+  state.suggestions.forEach((s, i) => {
+    const card = el("article", null, "suggestion");
+    const head = el("div", null, "seg-item-head");
+    head.append(el("h4", s.name), el("span", plural(matching(s, records).length, "contact"), "count-pill"));
+    const actions = el("div", null, "row");
+    const open = el("button", "Open in editor", "btn btn-xs"); open.type = "button";
+    open.addEventListener("click", () => { state.seg = { id: "", ...structuredClone(s) }; renderSegments(); setText("#seg-status", "Suggested by AI. Review, then save."); });
+    const save = el("button", "Save", "btn btn-xs btn-primary"); save.type = "button";
+    save.addEventListener("click", () => {
+      state.seg = { id: "", ...structuredClone(s) }; saveSegment();
+      state.suggestions.splice(i, 1); renderSuggestions();
+    });
+    actions.append(open, save);
+    card.append(head, el("p", s.description, "small"), el("p", describeSegment(s, fields), "muted tiny rule-summary"), actions);
+    box.append(card);
+  });
+}
+
 async function checkContent() {
   const button = $("#dv-check-content");
   busy(button, true, "Checking…");
@@ -1604,6 +1925,27 @@ function bounceRate() {
   return { sample: sent + bounced, rate: sent + bounced ? (100 * bounced) / (sent + bounced) : 0 };
 }
 
+// ---------- audience on the Send page
+function fillAudience() {
+  const select = $("#audience");
+  const current = select.value || load("polymail:audience", "");
+  select.replaceChildren(el("option", "All contacts"));
+  select.firstChild.value = "";
+  state.segments.forEach((s) => { const o = el("option", s.name); o.value = s.id; select.append(o); });
+  select.value = state.segments.some((s) => s.id === current) ? current : "";
+}
+function audienceSegment() { return state.segments.find((s) => s.id === $("#audience").value) || null; }
+function audienceContacts() {
+  const seg = audienceSegment();
+  if (!seg) return state.contacts;
+  return matching(seg, contactRecords()).map((r) => r.contact);
+}
+function audienceChanged() {
+  store("polymail:audience", $("#audience").value);
+  updateSendStats();
+}
+$("#audience").addEventListener("change", audienceChanged);
+
 // ------------------------------------------------------------------ sending
 $("#pause").addEventListener("click", () => {
   state.pauseRequested = true;
@@ -1618,14 +1960,16 @@ $("#start").addEventListener("click", async () => {
   const dryRun = $("#dry-run").checked;
   if (!dryRun && !senderReady()) { setText("#send-error", "Set up the sender first (Sender page)."); return; }
   const sent = sentSet(), blocked = suppressedSet();
+  const audience = audienceContacts();
+  if (!audience.length) { setText("#send-error", "No contact matches the selected segment."); return; }
   const now = () => new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
   // Suppressed addresses are logged here and never leave the browser.
-  state.contacts.forEach((c) => {
+  audience.forEach((c) => {
     if (blocked.has(lower(c.email)) && !state.log.some((r) => lower(r.email) === lower(c.email) && r.status === "skipped-suppressed")) {
       state.log.push({ timestamp: now(), campaign, email: c.email, status: "skipped-suppressed", error: "on the do-not-email list", source: c.source });
     }
   });
-  const queue = state.contacts.filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email)))
+  const queue = audience.filter((c) => !sent.has(lower(c.email)) && !blocked.has(lower(c.email)))
     .map(({ chosen, reason, ...contact }) => contact);
   if (!queue.length) { saveLog(); renderLog(); updateSendStats(); setText("#send-status", "Nothing left to send in this campaign."); return; }
 
@@ -1640,12 +1984,13 @@ $("#start").addEventListener("click", async () => {
     if (risky) notes.push(`Warning: ${plural(risky, "address", "addresses")} in this send failed the list check and will likely bounce. Cancel and use "Add undeliverable to Do not email" on the Deliverability page.`);
     if (!dv.list) notes.push("The list has not been checked for bad addresses (Deliverability page).");
     if (dv.domain && dv.domain.checks.some((c) => c.status === "fail")) notes.push("Your domain authentication has failing checks: emails may be junked.");
-    const typed = prompt(`Send ${queue.length} real emails for “${campaign}” from ${state.config.sender ? state.config.sender.from_email : "?"}?\n${notes.length ? "\n" + notes.join("\n") + "\n" : ""}\nType SEND to confirm.`);
+    const seg = audienceSegment();
+    const typed = prompt(`Send ${queue.length} real emails for “${campaign}”${seg ? ` to the segment “${seg.name}”` : ""} from ${state.config.sender ? state.config.sender.from_email : "?"}?\n${notes.length ? "\n" + notes.join("\n") + "\n" : ""}\nType SEND to confirm.`);
     if (typed !== "SEND") { setText("#send-status", "Not started."); return; }
   }
 
   state.sending = true; state.pauseRequested = false;
-  $("#start").hidden = true; $("#pause").hidden = false; $("#campaign").disabled = true; $("#dry-run").disabled = true;
+  $("#start").hidden = true; $("#pause").hidden = false; $("#campaign").disabled = true; $("#dry-run").disabled = true; $("#audience").disabled = true;
   const batchSize = Math.max(1, state.config.batch_size || 20);
   const gapMs = dryRun || !state.config.rate_per_minute ? 0 : 60000 / state.config.rate_per_minute;
   let done = 0, blocksInARow = 0;
@@ -1686,7 +2031,7 @@ $("#start").addEventListener("click", async () => {
     setText("#send-status", `Paused with ${queue.length} left.`);
   } finally {
     state.sending = false;
-    $("#start").hidden = false; $("#pause").hidden = true; $("#campaign").disabled = false; $("#dry-run").disabled = false;
+    $("#start").hidden = false; $("#pause").hidden = true; $("#campaign").disabled = false; $("#dry-run").disabled = false; $("#audience").disabled = false;
     setText("#start-label", queue.length ? "Continue" : "Start");
   }
 });

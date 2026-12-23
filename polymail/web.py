@@ -33,6 +33,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory, sessio
 from markupsafe import Markup, escape
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
+from polymail.ai import DEFAULT_MODEL, AiError, ai_segments, gateway_token
 from polymail.deliverability import Resolver, check_addresses, check_domain, content_report
 from polymail.importers import (Contact, ImportErrorWithHint, clean_email, load_contacts_from_bytes,
                                 SUPPORTED)
@@ -184,7 +185,8 @@ class ApiError(Exception):
 # --------------------------------------------------------------------------- app
 def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[..., smtplib.SMTP] | None = None,
                token_fetcher: Callable[[SmtpSettings], str] | None = None, kv: KvStore | None = None, sleep: Callable[[float], None] = time.sleep,
-               clock: Callable[[], float] = time.monotonic, resolver: Resolver | None = None) -> Flask:
+               clock: Callable[[], float] = time.monotonic, resolver: Resolver | None = None,
+               ai_opener: Callable[..., Any] = urllib.request.urlopen) -> Flask:
     env = dict(os.environ if env is None else env)
     resolver = resolver or Resolver([u for u in (env.get("DOH_URL"),) if u] or
                                     ["https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"])
@@ -415,6 +417,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             max_upload_mb=round(app.config["MAX_CONTENT_LENGTH"] / 1024 / 1024, 1),
             unsubscribe=dict(mode=unsub_mode, url=f"{base_url()}/unsubscribe"),
             supported_files=sorted(SUPPORTED), problems=problems,
+            ai=dict(available=bool(gateway_token(env, request.headers))),
         )
 
     def sender_warning(settings: Settings) -> str:
@@ -780,6 +783,18 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             raise ApiError(f"Cannot read the unsubscribe list: {type(exc).__name__}", 502) from exc
 
     # ------------------------------------------------------------------ public unsubscribe page
+    @app.post("/api/segments/ai")
+    @api
+    def segments_ai() -> Any:
+        data = body()
+        try:
+            segments = ai_segments(str(data.get("mode") or ""), str(data.get("prompt") or ""), data.get("profile"),
+                                   gateway_token(env, request.headers), model=env.get("AI_MODEL") or DEFAULT_MODEL,
+                                   opener=ai_opener)
+        except AiError as exc:
+            raise ApiError(str(exc), exc.status) from exc
+        return jsonify(segments=segments)
+
     @app.route("/unsubscribe", methods=["GET", "POST"])
     def unsubscribe() -> Any:
         email = clean_email(request.args.get("email", "")) or ""
