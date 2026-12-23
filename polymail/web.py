@@ -33,7 +33,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory, sessio
 from markupsafe import Markup, escape
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
-from polymail.ai import DEFAULT_MODEL, AiError, ai_segments, gateway_token
+from polymail.ai import AiError, ai_segments, gateways
 from polymail.deliverability import Resolver, check_addresses, check_domain, content_report
 from polymail.importers import (Contact, ImportErrorWithHint, clean_email, load_contacts_from_bytes,
                                 SUPPORTED)
@@ -417,7 +417,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
             max_upload_mb=round(app.config["MAX_CONTENT_LENGTH"] / 1024 / 1024, 1),
             unsubscribe=dict(mode=unsub_mode, url=f"{base_url()}/unsubscribe"),
             supported_files=sorted(SUPPORTED), problems=problems,
-            ai=dict(available=bool(gateway_token(env, request.headers))),
+            ai=dict(available=bool(gateways(env, request.headers))),
         )
 
     def sender_warning(settings: Settings) -> str:
@@ -789,8 +789,7 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         data = body()
         try:
             segments = ai_segments(str(data.get("mode") or ""), str(data.get("prompt") or ""), data.get("profile"),
-                                   gateway_token(env, request.headers), model=env.get("AI_MODEL") or DEFAULT_MODEL,
-                                   opener=ai_opener)
+                                   gateways(env, request.headers), opener=ai_opener)
         except AiError as exc:
             raise ApiError(str(exc), exc.status) from exc
         return jsonify(segments=segments)
