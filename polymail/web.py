@@ -34,6 +34,7 @@ from markupsafe import Markup, escape
 from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from polymail.ai import DEFAULT_MODEL, AiError, ai_segments, gateway_token
+from polymail.deliverability import Resolver, check_addresses, check_domain, content_report
 from polymail.importers import (Contact, ImportErrorWithHint, clean_email, load_contacts_from_bytes,
                                 SUPPORTED)
 from polymail.language import LanguageChoice, is_rtl
@@ -41,7 +42,7 @@ from polymail.profile import ProfileError, clean as clean_profile, merged_env, p
 from polymail.render import EmailTemplate, TemplateError, model_to_yaml, spec_to_model
 from polymail.sender import (ConfigError, FatalSendError, NullTransport, Settings, SmtpSettings, SmtpTransport,
                              _header_text,
-                             deliver, prepare_message, settings_from_env, unsubscribe_token)
+                             deliver, prepare_message, settings_from_env, unsubscribe_link, unsubscribe_token)
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
@@ -184,9 +185,11 @@ class ApiError(Exception):
 # --------------------------------------------------------------------------- app
 def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[..., smtplib.SMTP] | None = None,
                token_fetcher: Callable[[SmtpSettings], str] | None = None, kv: KvStore | None = None, sleep: Callable[[float], None] = time.sleep,
-               clock: Callable[[], float] = time.monotonic,
+               clock: Callable[[], float] = time.monotonic, resolver: Resolver | None = None,
                ai_opener: Callable[..., Any] = urllib.request.urlopen) -> Flask:
     env = dict(os.environ if env is None else env)
+    resolver = resolver or Resolver([u for u in (env.get("DOH_URL"),) if u] or
+                                    ["https://cloudflare-dns.com/dns-query", "https://dns.google/resolve"])
     app = Flask(__name__, static_folder=None)
 
     password = env.get("APP_PASSWORD", "")
@@ -651,6 +654,12 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
         started, last_send = clock(), None
         rows: list[dict[str, Any]] = []
         processed, stopped = 0, ""
+        try:
+            stop_after_blocks = max(0, min(50, int(data.get("stop_after_blocks", settings.stop_after_blocks))))
+        except (TypeError, ValueError):
+            stop_after_blocks = settings.stop_after_blocks
+        blocks_before = data.get("blocks_in_a_row", 0)
+        blocks_in_a_row = blocks_before if isinstance(blocks_before, int) and 0 <= blocks_before < 1000 else 0
 
         def row(contact_email: str, status: str, **extra: Any) -> None:
             rows.append(dict(timestamp=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -691,10 +700,77 @@ def create_app(env: Mapping[str, str] | None = None, *, smtp_factory: Callable[.
                     break
                 last_send = clock()
                 row(contact.email, result.status, attempts=result.attempts, message_id=str(msg["Message-ID"]),
-                    error=result.error, **base)
+                    error=result.error, bounce=result.bounce, **base)
+                if result.status == "bounced" and kv:
+                    try:
+                        kv.add(contact.email.lower())  # the address does not exist: never email it again
+                    except Exception:  # noqa: BLE001 - the browser also adds it to its Do-not-email list
+                        pass
+                blocks_in_a_row = blocks_in_a_row + 1 if result.bounce == "block" else 0
+                if stop_after_blocks and blocks_in_a_row >= stop_after_blocks:
+                    stopped = (f"{blocks_in_a_row} emails in a row were refused as spam or by policy. Check the "
+                               "Deliverability page (domain authentication and content) before sending more.")
+                    break
         finally:
             transport.close()
-        return jsonify(results=rows, processed=processed, stopped=stopped, dry_run=dry_run)
+        return jsonify(results=rows, processed=processed, stopped=stopped, dry_run=dry_run,
+                       blocks_in_a_row=blocks_in_a_row)
+
+    # ------------------------------------------------------------------ deliverability
+    @app.post("/api/deliverability/domain")
+    @api
+    def deliverability_domain() -> Any:
+        data = body()
+        settings = settings_for("check", placeholder=True)
+        from_email = str(data.get("from_email") or "").strip()[:254] or settings.from_email
+        if from_email == "you@example.com":
+            raise ApiError("Enter your From address in Sender settings first.")
+        selector = str(data.get("dkim_selector") or "").strip()[:63]
+        unsubscribe = settings.unsubscribe_url.startswith("https://") if settings.unsubscribe_url else False
+        try:
+            report = check_domain(from_email, smtp_host=settings.smtp.host, dkim_selectors=[selector] if selector else [],
+                                  one_click_unsubscribe=unsubscribe, resolver=resolver)
+        except ValueError as exc:
+            raise ApiError(str(exc)) from exc
+        return jsonify(report)
+
+    @app.post("/api/deliverability/addresses")
+    @api
+    def deliverability_addresses() -> Any:
+        emails = body().get("emails")
+        if not isinstance(emails, list) or not emails:
+            raise ApiError("No addresses to check.")
+        if len(emails) > 1000:
+            raise ApiError("At most 1000 addresses per request.")
+        cleaned = [str(e)[:254] for e in emails if isinstance(e, str)]
+        return jsonify(results=check_addresses(cleaned, resolver, time_budget=min(25.0, send_budget)))
+
+    @app.post("/api/deliverability/content")
+    @api
+    def deliverability_content() -> Any:
+        data = body()
+        template = template_from_body(data)
+        contact = _contact_from_json(data.get("contact")) or Contact(**SAMPLE)
+        settings = settings_for(str(data.get("campaign") or "check"), placeholder=True)
+        address = str(settings.template_vars.get("sender_address") or "")
+        if settings.from_email == "you@example.com" and not env.get("SENDER_ADDRESS"):
+            address = ""  # the placeholder address does not count
+        languages = []
+        for language in template.languages:
+            choice = LanguageChoice(language, "content check", language)
+            try:
+                prepared = prepare_message(contact, template, settings, choice)
+            except TemplateError as exc:
+                languages.append(dict(language=language, subject="", score=0,
+                                      issues=[dict(level="error", message=f"Template: {exc}")]))
+                continue
+            r = prepared.rendered
+            unsub = unsubscribe_link(settings, contact.email, language) if settings.unsubscribe_url else ""
+            report = content_report(r.subject, r.preheader, r.html, r.text, unsubscribe_url=unsub,
+                                    sender_address=address)
+            languages.append(dict(language=language, subject=r.subject, **report))
+        score = min((l["score"] for l in languages), default=0)
+        return jsonify(languages=languages, score=score)
 
     @app.get("/api/suppressed")
     @api
