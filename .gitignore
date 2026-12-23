@@ -1,4 +1,6 @@
 __pycache__/
+.venv/
+.env*.local
 .pytest_cache/
 .env
 config.yaml
