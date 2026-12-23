@@ -128,6 +128,7 @@
       <a href="#sender" data-nav="sender"><svg><use href="#i-server"/></svg><span>Sender</span><i class="badge" id="nav-sender"></i></a>
       <a href="#contacts" data-nav="contacts"><svg><use href="#i-users"/></svg><span>Contacts</span><i class="badge" id="nav-contacts"></i></a>
       <a href="#studio" data-nav="studio"><svg><use href="#i-brush"/></svg><span>Template studio</span><i class="badge" id="nav-studio"></i></a>
+      <a href="#deliverability" data-nav="deliverability"><svg><use href="#i-shield"/></svg><span>Deliverability</span><i class="badge" id="nav-deliverability"></i></a>
       <a href="#send" data-nav="send"><svg><use href="#i-send"/></svg><span>Send</span><i class="badge" id="nav-send"></i></a>
     </nav>
     <div class="side-foot">
@@ -173,6 +174,7 @@
             <li>Always send yourself a test and check it on your phone before a real send.</li>
             <li>Start with small batches and a low rate, and grow from there.</li>
           </ul>
+          <a class="btn btn-xs" href="#deliverability"><svg><use href="#i-shield"/></svg> Run the deliverability checks</a>
         </div>
       </section>
 
@@ -454,6 +456,86 @@
             </form>
             <p class="small status" id="test-status"></p>
           </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ deliverability -->
+      <section class="view" data-view="deliverability" hidden>
+        <div class="panel dv-summary" aria-label="Inbox readiness">
+          <div class="dv-gauge" id="dv-g-domain"><b>–</b><span>Domain authentication</span><small>Not checked</small></div>
+          <div class="dv-gauge" id="dv-g-list"><b>–</b><span>List health</span><small>Not checked</small></div>
+          <div class="dv-gauge" id="dv-g-content"><b>–</b><span>Content</span><small>Not checked</small></div>
+          <button type="button" id="dv-run-all" class="btn btn-primary"><svg><use href="#i-refresh"/></svg> Run all checks</button>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Domain authentication</h3>
+              <p class="muted small">Gmail, Yahoo and Outlook require SPF, DKIM and DMARC for bulk senders. Without them, emails are junked or refused.</p>
+            </div>
+          </div>
+          <div class="row dv-inline">
+            <label class="field"><span>DKIM selector <i class="muted">(optional, if your provider gave you one)</i></span>
+              <input type="text" id="dv-selector" maxlength="63" spellcheck="false" placeholder="e.g. s1, google, k1"></label>
+            <button type="button" id="dv-check-domain" class="btn">Check domain</button>
+          </div>
+          <p class="small status" id="dv-domain-status" hidden></p>
+          <ul class="dv-checks" id="dv-domain-checks"></ul>
+          <div id="dv-reqs-box" hidden>
+            <h4 class="dv-sub">Bulk sender requirements</h4>
+            <ul class="dv-reqs" id="dv-reqs"></ul>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>List hygiene</h3>
+              <p class="muted small">Finds typos, domains that cannot receive email, disposable and role addresses before they bounce and hurt your sender reputation.</p>
+            </div>
+            <button type="button" id="dv-check-list" class="btn">Check contacts</button>
+          </div>
+          <p class="small status" id="dv-list-status" hidden></p>
+          <div class="stats" id="dv-list-stats"></div>
+          <div id="dv-list-box" hidden>
+            <div class="row">
+              <button type="button" id="dv-suppress-bad" class="btn btn-xs">Add undeliverable to Do not email</button>
+              <button type="button" id="dv-fix-typos" class="btn btn-xs">Apply suggested corrections</button>
+              <label class="switch small"><input type="checkbox" id="dv-show-risky" checked><span class="track"></span> Show risky addresses</label>
+            </div>
+            <div class="table-wrap short">
+              <table id="dv-list-table">
+                <thead><tr><th>Email</th><th>Verdict</th><th>Why</th><th>Did you mean</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h3>Content check</h3>
+              <p class="muted small">Scans every language of the template for spam triggers, missing unsubscribe links, broken structure and image-heavy layouts.</p>
+            </div>
+            <button type="button" id="dv-check-content" class="btn">Check content</button>
+          </div>
+          <p class="small status" id="dv-content-status" hidden></p>
+          <div class="dv-langs" id="dv-content"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Sending protection</h3>
+          <p class="muted small">Automatic safety stops during a real send. Hard bounces are always added to Do not email so they are never retried.</p>
+          <div class="grid-2 dv-guards">
+            <label class="field"><span>Pause when the bounce rate passes</span>
+              <span class="dv-unit"><input type="number" id="dv-max-bounce" min="1" max="20" step="0.5" value="5"><i>%</i></span></label>
+            <label class="field"><span>Stop after spam refusals in a row</span>
+              <input type="number" id="dv-max-blocks" min="1" max="50" step="1" value="3"></label>
+          </div>
+          <label class="switch"><input type="checkbox" id="dv-warmup"><span class="track"></span> Warm-up: start at 50 emails, then double each day the bounce rate stays low</label>
+          <p class="muted small" id="dv-warmup-line"></p>
         </div>
       </section>
 

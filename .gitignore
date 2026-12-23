@@ -5,3 +5,5 @@ config.yaml
 logs/
 outbox/
 preview/
+
+.venv/

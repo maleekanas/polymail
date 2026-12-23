@@ -5,7 +5,7 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const LOG_FIELDS = ["timestamp", "campaign", "email", "language", "language_reason", "status",
-  "attempts", "message_id", "error", "source"];
+  "attempts", "message_id", "error", "bounce", "source"];
 
 const state = {
   config: null,
@@ -164,6 +164,7 @@ const VIEWS = {
   sender: ["Sender", "Who the emails come from and the email server that sends them."],
   contacts: ["Contacts", "Import the people to email. Each one gets the best language of your template."],
   studio: ["Template studio", "Write every language, design the email and check it live."],
+  deliverability: ["Deliverability", "Protect inbox placement: authenticate your domain, clean the list and check the content."],
   send: ["Send", "Dry-run, then send in batches. You can pause and continue at any time."],
 };
 
@@ -179,6 +180,7 @@ function route() {
   $("#app").classList.remove("nav-open");
   if (name === "studio") refreshPreview();
   if (name === "overview") refreshOverview();
+  if (name === "deliverability") renderDeliverability();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -1306,6 +1308,7 @@ function updateSendStats() {
   const remaining = remainingCount();
   $("#send-stats").replaceChildren(stat("to send", remaining), stat("sent", counts.sent || 0, "good"),
     stat("dry run", counts["dry-run"] || 0), stat("failed", counts.failed || 0, counts.failed ? "bad" : ""),
+    stat("bounced", counts.bounced || 0, counts.bounced ? "bad" : ""),
     stat("skipped", (counts["skipped-suppressed"] || 0), ""));
   const total = state.contacts.length;
   $("#bar").style.width = total ? `${Math.round(100 * (total - remaining) / total)}%` : "0";
@@ -1368,6 +1371,239 @@ $("#load-unsubscribed").addEventListener("click", async () => {
   } catch (err) { setText("#send-error", err.message); }
 });
 
+// ------------------------------------------------------------------ deliverability
+const DV_KEY = "polymail:deliverability";
+const dv = Object.assign({ domain: null, list: null, listFor: 0, content: null }, load(DV_KEY, {}));
+const guards = Object.assign({ maxBounce: 5, maxBlocks: 3, warmup: false, warmupStart: "" }, load("polymail:guards", {}));
+function saveDv() { store(DV_KEY, { domain: dv.domain, list: dv.list, listFor: dv.listFor, content: dv.content }); }
+const today = () => new Date().toISOString().slice(0, 10);
+const scoreKind = (n) => (n >= 85 ? "good" : n >= 60 ? "warn" : "bad");
+
+function gauge(sel, value, note) {
+  const g = $(sel);
+  g.className = "dv-gauge " + (value === null ? "" : scoreKind(value));
+  $("b", g).textContent = value === null ? "–" : String(value);
+  $("small", g).textContent = note;
+}
+
+function renderDeliverability() {
+  const d = dv.domain;
+  gauge("#dv-g-domain", d ? d.score : null, d ? `${d.domain}${d.provider ? " · " + d.provider : ""}` : "Not checked");
+  const list = dv.list;
+  if (list) {
+    const n = list.length || 1;
+    const bad = list.filter((r) => r.verdict === "undeliverable").length;
+    const risky = list.filter((r) => r.verdict === "risky").length;
+    const stale = dv.listFor !== state.contacts.length ? " · contacts changed, check again" : "";
+    gauge("#dv-g-list", Math.round(100 * (n - bad - risky * 0.5) / n), `${bad} undeliverable, ${risky} risky${stale}`);
+  } else gauge("#dv-g-list", null, state.contacts.length ? `${plural(state.contacts.length, "contact")} to check` : "Import contacts first");
+  const c = dv.content;
+  gauge("#dv-g-content", c ? c.score : null, c ? `Lowest of ${plural(c.languages.length, "language")}` : "Not checked");
+  const scores = [d && d.score, list && Number($("#dv-g-list b").textContent), c && c.score].filter((x) => typeof x === "number");
+  badge("#nav-deliverability", scores.length ? String(Math.min(...scores)) : "", scores.length ? (Math.min(...scores) >= 85 ? "ok" : "todo") : "");
+  renderDomain(); renderList(); renderContent(); renderGuards();
+}
+
+function copyButton(text) {
+  const b = el("button", "Copy", "btn btn-xs");
+  b.type = "button";
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch { toast("Copy failed: select the text instead.", "bad"); }
+  });
+  return b;
+}
+
+function renderDomain() {
+  const list = $("#dv-domain-checks");
+  list.replaceChildren();
+  const d = dv.domain;
+  $("#dv-reqs-box").hidden = !d;
+  if (!d) return;
+  d.checks.forEach((c) => {
+    const li = el("li", null, "dv-check");
+    const head = el("div", null, "dv-check-head");
+    head.append(el("span", c.status, "dv-pill " + c.status), el("h4", c.label));
+    li.append(head, el("p", c.summary));
+    if (c.record) {
+      const rec = el("div", null, "dv-record");
+      rec.append(el("code", c.record), copyButton(c.record));
+      li.append(rec);
+    }
+    (c.details || []).forEach((t) => li.append(el("p", t, "muted")));
+    if (c.fix) li.append(el("p", `Fix: ${c.fix}`, "dv-fix"));
+    list.append(li);
+  });
+  const reqs = $("#dv-reqs");
+  reqs.replaceChildren();
+  d.requirements.forEach((r) => {
+    const li = el("li", null, r.met === true ? "met" : r.met === false ? "unmet" : "");
+    li.append(el("span", r.met === true ? "✓" : r.met === false ? "✕" : "?", "dv-mark"));
+    const body = el("div", r.label);
+    if (r.hint) body.append(el("small", r.hint));
+    li.append(body);
+    reqs.append(li);
+  });
+}
+
+async function checkDomain() {
+  const button = $("#dv-check-domain");
+  busy(button, true, "Checking DNS…");
+  $("#dv-domain-status").hidden = true;
+  try {
+    dv.domain = await api("/api/deliverability/domain", { method: "POST", json: {
+      from_email: state.config.sender ? state.config.sender.from_email : "", dkim_selector: $("#dv-selector").value.trim() } });
+    store("polymail:dkim-selector", $("#dv-selector").value.trim());
+    saveDv(); renderDeliverability();
+  } catch (err) {
+    $("#dv-domain-status").hidden = false; status("#dv-domain-status", err.message, "bad");
+  } finally { busy(button, false); }
+}
+
+function renderList() {
+  const list = dv.list;
+  $("#dv-list-box").hidden = !list;
+  $("#dv-list-stats").replaceChildren();
+  if (!list) return;
+  const count = (v) => list.filter((r) => r.verdict === v).length;
+  $("#dv-list-stats").replaceChildren(stat("look fine", count("ok"), "good"), stat("risky", count("risky"), count("risky") ? "warn" : ""),
+    stat("undeliverable", count("undeliverable"), count("undeliverable") ? "bad" : ""), stat("could not verify", count("unknown")));
+  const showRisky = $("#dv-show-risky").checked;
+  const rows = list.filter((r) => r.verdict === "undeliverable" || (showRisky && r.verdict === "risky"));
+  const body = $("#dv-list-table tbody");
+  body.replaceChildren();
+  rows.slice(0, 500).forEach((r) => {
+    const tr = el("tr");
+    tr.append(el("td", r.email));
+    const v = el("td"); v.append(el("span", r.verdict, "dv-pill " + r.verdict)); tr.append(v);
+    tr.append(el("td", r.reasons.join(" ")), el("td", r.suggestion));
+    body.append(tr);
+  });
+  if (!rows.length) {
+    const tr = el("tr"); const td = el("td", "No problem addresses found.", "muted"); td.colSpan = 4; tr.append(td); body.append(tr);
+  }
+  $("#dv-fix-typos").hidden = !list.some((r) => r.suggestion);
+}
+$("#dv-show-risky").addEventListener("change", renderList);
+
+async function checkList() {
+  if (!state.contacts.length) { $("#dv-list-status").hidden = false; status("#dv-list-status", "Import contacts first (Contacts page).", "warn"); return; }
+  const button = $("#dv-check-list");
+  busy(button, true, "Checking…");
+  $("#dv-list-status").hidden = false;
+  const emails = [...new Set(state.contacts.map((c) => lower(c.email)))];
+  const results = [];
+  try {
+    for (let i = 0; i < emails.length; i += 500) {
+      status("#dv-list-status", `Checked ${i} of ${emails.length} addresses…`);
+      const r = await api("/api/deliverability/addresses", { method: "POST", json: { emails: emails.slice(i, i + 500) } });
+      results.push(...r.results);
+    }
+    dv.list = results; dv.listFor = state.contacts.length;
+    saveDv(); renderDeliverability();
+    $("#dv-list-status").hidden = true;
+  } catch (err) { status("#dv-list-status", err.message, "bad"); }
+  finally { busy(button, false); }
+}
+
+function addToSuppression(emails) {
+  const existing = suppressedSet();
+  const add = emails.filter((x) => !existing.has(lower(x)));
+  if (add.length) $("#suppression").value = ($("#suppression").value.trim() + "\n" + add.join("\n")).trim();
+  store("polymail:suppression", $("#suppression").value);
+  updateSendStats();
+  return add.length;
+}
+
+$("#dv-suppress-bad").addEventListener("click", () => {
+  const n = addToSuppression((dv.list || []).filter((r) => r.verdict === "undeliverable").map((r) => r.email));
+  toast(n ? `${plural(n, "address", "addresses")} added to Do not email` : "They are all on the list already");
+});
+
+$("#dv-fix-typos").addEventListener("click", () => {
+  const fixes = new Map((dv.list || []).filter((r) => r.suggestion).map((r) => [lower(r.email), r.suggestion]));
+  if (!fixes.size || !confirm(`Correct ${plural(fixes.size, "address", "addresses")} to the suggested domain? Check a few first: the suggestion is a guess.`)) return;
+  let n = 0;
+  state.contacts.forEach((c) => { const s = fixes.get(lower(c.email)); if (s) { c.email = s; n++; } });
+  dv.list = dv.list.map((r) => (r.suggestion ? { ...r, email: r.suggestion, verdict: "ok", reasons: ["Corrected from a typo."], suggestion: "" } : r));
+  saveDv(); renderContacts(); renderDeliverability(); updateSendStats();
+  toast(`${plural(n, "contact")} corrected`);
+});
+
+function renderContent() {
+  const box = $("#dv-content");
+  box.replaceChildren();
+  const c = dv.content;
+  if (!c) return;
+  c.languages.forEach((l) => {
+    const card = el("div", null, "dv-lang");
+    const head = el("div", null, "dv-lang-head");
+    const name = el("div"); name.append(el("span", l.language, "lang-tag"), el("span", " " + langName(l.language), "muted small"));
+    const score = el("b", l.score); score.style.color = `var(--${scoreKind(l.score)})`;
+    head.append(name, score);
+    card.append(head);
+    if (l.subject) card.append(el("p", l.subject, "small dv-subject"));
+    const ul = el("ul");
+    if (!l.issues.length) ul.append(el("li", "No issues found.", "muted"));
+    l.issues.forEach((i) => { const li = el("li"); li.append(el("span", i.level, "dv-pill " + (i.level === "info" ? "" : i.level)), el("span", i.message)); ul.append(li); });
+    card.append(ul);
+    box.append(card);
+  });
+}
+
+async function checkContent() {
+  const button = $("#dv-check-content");
+  busy(button, true, "Checking…");
+  $("#dv-content-status").hidden = true;
+  try {
+    dv.content = await api("/api/deliverability/content", { method: "POST", json: { template: state.template, campaign: campaignName() } });
+    saveDv(); renderDeliverability();
+  } catch (err) { $("#dv-content-status").hidden = false; status("#dv-content-status", err.message, "bad"); }
+  finally { busy(button, false); }
+}
+
+// Warm-up: 50 emails on day one, doubling each day. Counted from this browser's logs.
+function warmupAllowance() {
+  if (!guards.warmup) return Infinity;
+  if (!guards.warmupStart) { guards.warmupStart = today(); store("polymail:guards", guards); }
+  const days = Math.max(0, Math.round((Date.parse(today()) - Date.parse(guards.warmupStart)) / 86400000));
+  const limit = Math.min(50 * 2 ** days, 100000);
+  const sentToday = state.log.filter((r) => r.status === "sent" && String(r.timestamp).startsWith(today())).length;
+  return Math.max(0, limit - sentToday);
+}
+
+function renderGuards() {
+  $("#dv-max-bounce").value = guards.maxBounce;
+  $("#dv-max-blocks").value = guards.maxBlocks;
+  $("#dv-warmup").checked = guards.warmup;
+  const left = warmupAllowance();
+  setText("#dv-warmup-line", guards.warmup ? `Today's warm-up allowance: ${left} more ${left === 1 ? "email" : "emails"} (started ${guards.warmupStart}).` : "");
+}
+function saveGuards() {
+  guards.maxBounce = Math.min(20, Math.max(1, Number($("#dv-max-bounce").value) || 5));
+  guards.maxBlocks = Math.min(50, Math.max(1, Math.round(Number($("#dv-max-blocks").value) || 3)));
+  const wasOn = guards.warmup;
+  guards.warmup = $("#dv-warmup").checked;
+  if (guards.warmup && !wasOn) guards.warmupStart = today();
+  store("polymail:guards", guards); renderGuards();
+}
+["#dv-max-bounce", "#dv-max-blocks", "#dv-warmup"].forEach((s) => $(s).addEventListener("change", saveGuards));
+
+$("#dv-check-domain").addEventListener("click", checkDomain);
+$("#dv-check-list").addEventListener("click", checkList);
+$("#dv-check-content").addEventListener("click", checkContent);
+$("#dv-run-all").addEventListener("click", async () => {
+  const b = $("#dv-run-all");
+  busy(b, true, "Running…");
+  try { await Promise.all([checkDomain(), checkContent(), state.contacts.length ? checkList() : null]); } finally { busy(b, false); }
+});
+$("#dv-selector").value = load("polymail:dkim-selector", "");
+
+function bounceRate() {
+  const sent = state.log.filter((r) => r.status === "sent").length;
+  const bounced = state.log.filter((r) => r.status === "bounced").length;
+  return { sample: sent + bounced, rate: sent + bounced ? (100 * bounced) / (sent + bounced) : 0 };
+}
+
 // ------------------------------------------------------------------ sending
 $("#pause").addEventListener("click", () => {
   state.pauseRequested = true;
@@ -1394,7 +1630,17 @@ $("#start").addEventListener("click", async () => {
   if (!queue.length) { saveLog(); renderLog(); updateSendStats(); setText("#send-status", "Nothing left to send in this campaign."); return; }
 
   if (!dryRun) {
-    const typed = prompt(`Send ${queue.length} real emails for “${campaign}” from ${state.config.sender ? state.config.sender.from_email : "?"}?\n\nType SEND to confirm.`);
+    const allowance = warmupAllowance();
+    if (allowance === 0) { setText("#send-status", "Warm-up limit reached for today. Continue tomorrow, or turn warm-up off on the Deliverability page."); return; }
+    if (queue.length > allowance) queue.splice(allowance);
+    const notes = [];
+    if (allowance !== Infinity) notes.push(`Warm-up: today's limit is ${allowance} more emails.`);
+    const undeliverable = new Set((dv.list || []).filter((r) => r.verdict === "undeliverable").map((r) => lower(r.email)));
+    const risky = queue.filter((c) => undeliverable.has(lower(c.email))).length;
+    if (risky) notes.push(`Warning: ${plural(risky, "address", "addresses")} in this send failed the list check and will likely bounce. Cancel and use "Add undeliverable to Do not email" on the Deliverability page.`);
+    if (!dv.list) notes.push("The list has not been checked for bad addresses (Deliverability page).");
+    if (dv.domain && dv.domain.checks.some((c) => c.status === "fail")) notes.push("Your domain authentication has failing checks: emails may be junked.");
+    const typed = prompt(`Send ${queue.length} real emails for “${campaign}” from ${state.config.sender ? state.config.sender.from_email : "?"}?\n${notes.length ? "\n" + notes.join("\n") + "\n" : ""}\nType SEND to confirm.`);
     if (typed !== "SEND") { setText("#send-status", "Not started."); return; }
   }
 
@@ -1402,14 +1648,15 @@ $("#start").addEventListener("click", async () => {
   $("#start").hidden = true; $("#pause").hidden = false; $("#campaign").disabled = true; $("#dry-run").disabled = true;
   const batchSize = Math.max(1, state.config.batch_size || 20);
   const gapMs = dryRun || !state.config.rate_per_minute ? 0 : 60000 / state.config.rate_per_minute;
-  let done = 0;
+  let done = 0, blocksInARow = 0;
   try {
     while (queue.length && !state.pauseRequested) {
       const batch = queue.slice(0, batchSize);
       setText("#send-status", `${dryRun ? "Dry run" : "Sending"}: ${done} done, ${queue.length} to go…`);
       let r;
       try {
-        r = await api("/api/send", { method: "POST", json: { campaign, dry_run: dryRun, contacts: batch, template: state.template, options: options() } });
+        r = await api("/api/send", { method: "POST", json: { campaign, dry_run: dryRun, contacts: batch, template: state.template,
+          options: options(), stop_after_blocks: guards.maxBlocks, blocks_in_a_row: blocksInARow } });
       } catch (err) {
         if (err.network || err.unknownOutcome) {
           throw new Error(`${err.message} Some emails of the last batch may have gone out. Check your mailbox's Sent folder before pressing Start again (up to ${batch.length} addresses from ${batch[0].email}).`);
@@ -1419,8 +1666,16 @@ $("#start").addEventListener("click", async () => {
       r.results.forEach((row) => state.log.push(row));
       queue.splice(0, r.processed);
       done += r.processed;
+      blocksInARow = Number(r.blocks_in_a_row) || 0;
+      const hard = r.results.filter((row) => row.status === "bounced" && row.bounce === "hard").map((row) => row.email);
+      if (hard.length) addToSuppression(hard);
       saveLog(); renderLog(); updateSendStats();
       if (r.stopped) throw new Error(`Stopped: ${r.stopped}`);
+      const br = bounceRate();
+      if (!dryRun && br.sample >= 20 && br.rate > guards.maxBounce) {
+        throw new Error(`Paused: ${br.rate.toFixed(1)}% of this campaign bounced (limit ${guards.maxBounce}%). A high bounce rate damages your sender reputation. Check the list on the Deliverability page before continuing.`);
+      }
+      if (!dryRun && warmupAllowance() === 0 && queue.length) { state.pauseRequested = true; toast("Warm-up limit for today reached"); }
       if (queue.length && gapMs) await sleep(gapMs);
     }
     setText("#send-status", queue.length ? `Paused. ${queue.length} left; press Continue.` :
